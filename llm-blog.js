@@ -42,7 +42,7 @@
 
   // Beitragsarten, die KI-geschrieben werden können (manual bewusst nicht).
   const KINDS = {
-    kickoff:       { label: "Kickoff (Turnierstart)",      words: "100 bis 170" },
+    kickoff:       { label: "Kickoff (Turnierstart)",      words: "180 bis 300" },
     retrospective: { label: "Rückblick auf die Saisons",   words: "150 bis 250" },
     progress:      { label: "Power Ranking",               words: "130 bis 210" },
     record:        { label: "Rekord-Beitrag",              words: "60 bis 120" },
@@ -135,6 +135,8 @@
       let ps = body.replace(/\[\[tabelle\]\]/g, "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
       const first = ps.findIndex((p) => !/^\[\[bild:\d+\]\]$/.test(p));
       if (/\[\[tabelle\]\]/.test(String(article.body || "")) || /\[\[tabelle\]\]/.test(String(out.body || ""))) ps.splice(first + 1, 0, "[[tabelle]]");
+      // Playoffs: Ausschnitt aus dem Playoff Picture an dieselbe Stelle
+      if (/\[\[playoffs\]\]/.test(String(article.body || ""))) { ps = ps.map((p) => p.replace(/\s*\[\[playoffs\]\]\s*/g, " ").trim()).filter(Boolean); ps.splice(first + 1, 0, "[[playoffs]]"); }
       // Statistik-Ecke (und ihr Diagramm) ans Ende
       const si = ps.findIndex((p) => /Statistik-Ecke/i.test(p));
       if (si >= 0) {
@@ -167,7 +169,7 @@
     out.body = body;
     const st = structureFor(article);
     if (st) {
-      const n = body.split(/\n{2,}/).filter((p) => p.trim() && !/^\s*\[\[(bild:\d+|tabelle)\]\]\s*$/.test(p)).length;
+      const n = body.split(/\n{2,}/).filter((p) => p.trim() && !/^\s*\[\[(bild:\d+|tabelle|draft|galerie|playoffs)\]\]\s*$/.test(p)).length;
       if (n < st[0] - 1 || n > st[1] + 2) (out.problems = out.problems || []).push(`Aufbau: ${n} Absätze statt ${st[0]}–${st[1]}`);
     }
     return out;
@@ -178,11 +180,11 @@
   const STRUCTURE = {
     portrait: [2, 3, "2–3 Absätze insgesamt. Bei mehreren Spielern nicht für jeden einen eigenen Mini-Absatz, sondern sinnvoll bündeln (z. B. Favoriten zusammen, Außenseiter zusammen)."],
     progress: [3, 5, "Absatz 1: die Lage nach diesem Spieltag. Danach 1–3 Absätze zu den spannendsten Spielern/Duellen. Zum Schluss ein kurzer Ausblick."],
-    kickoff: [2, 3, "Absatz 1: Vorfreude aufs Turnier. Absatz 2: das Teilnehmerfeld, Favoriten, alte Rechnungen. Optional ein kurzer Schlusssatz-Absatz. Das Turnier hat noch NICHT begonnen: keine Aussagen über Ergebnisse, Punkte oder Bilanzen dieses Turniers."],
+    kickoff: [3, 5, "Absatz 1: Vorfreude aufs Turnier. Absatz 2: der Modus – Gruppenphase, warum der Seed fürs Playoff Picture zählt, Double Elimination, Toilet Bowl. Absatz 3: das Feld in Kürze – ist der Titelverteidiger dabei, wie viele Neulinge, wer kehrt zurück (keine Einzelporträts, die kommen später). Absatz 4: wie der Draft gelaufen ist und was dabei auffiel (erster Pick, stärkstes Team, Treue zum Vorjahresteam o. Ä.). Optional ein kurzer Schlusssatz-Absatz. Das Turnier hat noch NICHT begonnen: keine Aussagen über Ergebnisse, Punkte oder Bilanzen dieses Turniers."],
     record: [2, 3, "Was passiert ist, warum es besonders ist, eine Pointe zum Schluss."],
     finals: [3, 4, "Einleitung, je ein Absatz zu beiden Finalisten (oder beide gemeinsam), Ausblick."],
     champion: [3, 4, "Einleitung mit dem Ergebnis, der Weg des Champions, Schlussabsatz."],
-    wrapup: [3, 5, "Einleitung, die Geschichten des Turniers, Schlussabsatz."],
+    wrapup: [6, 9, "Einleitung mit Finalergebnis und Champion, Siegerehrung/Weg des Champions, die Geschichten und Zahlen des Turniers, ein Absatz zur Toilet Bowl (Pflicht: Sieger rutscht auf den letzten Platz und bekommt Pick 1), ein Absatz zur Draft-Reihenfolge fürs nächste Jahr (Pflicht: Regel erklären – Toilet-Bowl-Sieger zuerst, dann von hinten nach vorn durch die Endtabelle, Champion zuletzt; neue Spieler direkt hinter Pick 1, Rückkehrer mit mehreren Teilnahmen hinten) mit dem Platzhalter [[draft]] direkt danach, dann (falls vorhanden) ein kurzer Absatz zur Galerie mit [[galerie]] direkt danach, Schlussabsatz. Ruhiger, erzählender Ton."],
     retrospective: [6, 10, "Ein ausführlicher Artikel zum Nachlesen: Einleitung mit Ausgangslage, dann chronologisch Gruppenphase, Playoffs (gern Runde für Runde), Finale und Champion, Rekorde, abschließende Einordnung. Erzählender, ruhiger Ton in vollständigen Sätzen – keine Stakkato-Sätze, keine Aufzählung von Ergebnissen."],
     song: [2, 3, ""],
   };
@@ -205,13 +207,17 @@
       return [n + 2, n + 2, `Absatz 1: kurze Einleitung – wer porträtiert wird und ${why}. Danach GENAU EIN Absatz pro Spieler (${d.players.join(", ")}), in dieser Reihenfolge. Letzter Absatz: frei – direkte Vergleiche, Ausblick, eine Pointe.`];
     }
     if (article.kind === "portrait") return [3, 4, "Absatz 1: kurze Einleitung – wer porträtiert wird und warum (Titelverteidiger/Herausforderer). Danach 2 Absätze zum Spieler: seine Geschichte und seine Ausgangslage. Optional ein kurzer Schlussabsatz."];
+    if (article.kind === "progress" && d.short) return [3, 3, "Kurzes Power Ranking zum Ende der Gruppenphase. Absatz 1: wer die Gruppenphase gewinnt; DIREKT DANACH die Tabelle als eigene Zeile [[tabelle]]. Absatz 2: die Setzliste für die Playoffs (wer gut, wer schwer startet). Absatz 3: MC Altima hat die Gruppenphase in einem Song verarbeitet – kurz ankündigen, er ist unter dem Text eingebettet."];
+    if (article.kind === "progress" && d.playoff) return [5, 8, "Schreibe wie eine Kolumne mit Meinung und Haltung. Absatz 1: die Lage in den Playoffs; DIREKT DANACH kommt der Ausschnitt aus dem Playoff Picture als eigene Zeile [[playoffs]]. Danach 3–5 Absätze: wer im Upper Bracket ungeschlagen ist, wer im Lower Bracket ums Überleben spielt, wer raus ist, die spannendsten Duelle der letzten Runde. Dann ein Ausblick auf die nächsten Spiele. Ganz am Ende (falls vorhanden) die Statistik-Ecke."];
     if (article.kind === "progress") return [5, 8, "Schreibe wie eine Kolumne mit Meinung und Haltung. Absatz 1: die Lage nach diesem Spieltag; DIREKT DANACH kommt die Tabelle als eigene Zeile [[tabelle]]. Danach 3–5 Absätze zu den spannendsten Spielern, Duellen und Entwicklungen. Dann ein Ausblick. Ganz am Ende (falls vorhanden) die Statistik-Ecke."];
     return STRUCTURE[article.kind];
   }
   function wordsFor(article, meta) {
     const d = article.data || {}, n = (d.players || []).length;
     if (article.kind === "portrait") return n > 1 ? `${80 + n * 60} bis ${120 + n * 90}` : "200 bis 300";
+    if (article.kind === "progress" && d.short) return "90 bis 160";
     if (article.kind === "progress") return "280 bis 450";
+    if (article.kind === "wrapup") return "380 bis 600";
     if (article.kind === "retrospective") return "550 bis 850";
     return meta.words;
   }
@@ -465,6 +471,38 @@
     return lines;
   }
 
+  // Turnierstart: Ausgangslage statt Tabelle (es wurde noch nichts gespielt)
+  function kickoffFacts(k, state, history) {
+    const L = ["WICHTIG: Das Turnier startet gerade, es wurde noch KEIN Spiel gespielt. Erwähne KEINE Spielstände, Bilanzen, Punkte, „0-0“, „0 von X Spielen“ oder eine leere Tabelle. Schreibe über Modus, Teilnehmerfeld und Draft."];
+    if (!k) return L;
+    const m = k.mode || {}, f = k.field || {}, d = k.draft || {};
+    L.push("", `TURNIER ${k.year || ""}: ${m.players} Spieler.`);
+    L.push("MODUS:",
+      `  Gruppenphase: jeder bestreitet ${m.gamesPerPlayer} Spiele (insgesamt ${m.groupGames}). Die Abschlusstabelle ergibt die Seeds 1 bis ${m.players}.`,
+      `  Der Seed ist wichtig: In der ersten Playoff-Runde (Wildcard) spielt Seed 1 gegen den schwächsten Seed, Seed 2 gegen den zweitschwächsten usw. – ein guter Seed heißt also ein leichterer Start ins Playoff Picture.${m.allInPlayoffs ? " Alle Spieler ziehen in die Playoffs ein." : ""}`,
+      "  Playoffs im Double-Elimination-Modus: Wer im Upper Bracket verliert, bekommt im Lower Bracket eine zweite Chance; die zweite Niederlage bedeutet das Aus.",
+      "  Die ersten beiden Ausgeschiedenen spielen die Toilet Bowl: Der Sieger landet trotzdem auf dem letzten Platz, bekommt dafür aber den ersten Pick im Draft des nächsten Jahres.",
+      "  Finale (Altima Bowl): Sieger des Upper Brackets gegen Sieger des Lower Brackets.");
+    L.push("TEILNEHMERFELD (nicht zu ausführlich – die Spielerporträts folgen später):");
+    if (f.defender) L.push(`  Titelverteidiger ${f.lastSeason}: ${f.defender} – ${f.defenderIn ? "wieder dabei" : "diesmal NICHT dabei"}`);
+    if ((f.champions || []).length) L.push(`  Ehemalige Champions im Feld: ${f.champions.join(", ")}`);
+    L.push(`  Neulinge (erstes Turnier): ${(f.rookies || []).length ? f.rookies.join(", ") : "keine"}`);
+    if ((f.returners || []).length) L.push(`  Rückkehrer nach Pause (im Vorjahr nicht dabei): ${f.returners.join(", ")}`);
+    if ((f.missing || []).length) L.push(`  Im Vorjahr dabei, diesmal nicht: ${f.missing.join(", ")}`);
+    if (f.tbWinnerLast) L.push(`  Hatte als Vorjahresletzter (Toilet-Bowl-Sieger) den ersten Pick: ${f.tbWinnerLast}`);
+    if ((d.picks || []).length) {
+      L.push("DRAFT (Reihenfolge, Team, Madden-Rating):");
+      d.picks.forEach((x) => L.push(`  Pick ${x.pick}: ${x.name} → ${x.team}${x.ovr != null ? " (" + x.ovr + ")" : ""}${x.reason ? " – Grund für die Position: " + x.reason : ""}${x.sameAsLastYear ? " – gleiches Team wie im Vorjahr" : ""}${x.titleTeam ? " – " + x.titleTeam : ""}`));
+      if (d.best) L.push(`  Stärkstes Team auf dem Papier: ${d.best.team} (${d.best.ovr}) bei ${d.best.name}, Pick ${d.best.pick}`);
+      if (d.worst) L.push(`  Schwächstes Team auf dem Papier: ${d.worst.team} (${d.worst.ovr}) bei ${d.worst.name}, Pick ${d.worst.pick}`);
+    }
+    const names = ((state && state.players) || []).map((p) => p && p.name).filter(Boolean);
+    const badges = safe(() => MB.computeRingIntroBadges(history, names), new Map());
+    const bl = names.map((n) => { const t = badgeText(badges.get(String(n).trim().toLowerCase())); return t ? `  ${n}: ${t}` : ""; }).filter(Boolean);
+    if (bl.length) L.push("HISTORIE DER SPIELER:", ...bl);
+    return L;
+  }
+
   function pairFacts(state, history, a, b) {
     const f = directFacts(history, state, a, b);
     return f.length ? ["DUELL-FAKTEN " + a + " gegen " + b + ":", ...f.map((x) => "  " + x)] : [];
@@ -519,7 +557,13 @@
         if (tb && MB.isFinished(tb)) L.push(`Toilet Bowl: ${tb.p1.name} ${tb.s1} : ${tb.s2} ${tb.p2.name}`);
         if (state) L.push("", ...tournamentFacts(state, history));
         if (d.champion && d.runnerUp) L.push(...pairFacts(state, history, d.champion, d.runnerUp));
-        if (article.media_url) L.push("Zum Beitrag gehört ein Song (wird unter dem Text eingebettet). Er darf kurz erwähnt werden.");
+        if (d.draft && Array.isArray(d.draft.order)) {
+          L.push("", `DRAFT ${d.draft.season} (falls dieselben Spieler wieder antreten; Regelwerk: Toilet-Bowl-Sieger pickt zuerst, dann Rookies (ausgelost), dann Comebacks mit nur einer Teilnahme, dann alle Vorjahresteilnehmer von hinten nach vorn durch die Endtabelle – Champion zuletzt –, Rückkehrer mit mehreren früheren Teilnahmen ganz hinten nach Ewiger Tabelle):`);
+          d.draft.order.forEach((e) => L.push(`  Pick ${e.pick}: ${e.name} (${e.reason})`));
+        }
+        if (Array.isArray(d.gallery) && d.gallery.length) L.push("", `GALERIE: ${d.gallery.filter((g) => g.type !== "audio").length} Bilder (Memes, Statistik-Ecke) und ${d.gallery.filter((g) => g.type === "audio").length} Songs der Saison zum Durchblättern.`);
+      } else if (kind === "kickoff") {
+        L.push(...kickoffFacts(d.kickoff || safe(() => global.MB.Blog.kickoffInfo(state, history), null), state, history));
       } else if (kind === "song") {
         L.push(`SONG-MEILENSTEIN: ${ctx.milestone || d.milestone || "?"} (zu diesem Moment wurde ein Song erzeugt; er ist unter dem Text eingebettet)`);
         if (state) L.push("", ...tournamentFacts(state, history));
@@ -542,6 +586,7 @@
           });
         }
       }
+      if (d.song) L.push("", `SONG: Zum Beitrag gehört ein Song (Anlass: ${d.songMilestone || "?"}), er ist unter dem Text eingebettet. Erwähne ihn in einem kurzen Absatz („Der Soundtrack“).`);
     } catch (e) { L.push("(Fakten teilweise nicht ermittelbar: " + e.message + ")"); }
     return L.join("\n");
   }
@@ -552,12 +597,12 @@
   }
 
   // Bild-Platzhalter [[bild:N]] (blog.html setzt dort Meme/Chart ein)
-  const MARK_RE = /\[\[(?:bild:\d+|tabelle)\]\]/g;
+  const MARK_RE = /\[\[(?:bild:\d+|tabelle|draft|galerie|playoffs)\]\]/g;
   function markersOf(body) { return [...new Set(String(body || "").match(MARK_RE) || [])]; }
   function markerHint(article) {
     const m = markersOf(article.body);
     if (!m.length) return "";
-    return `\nBILDER: Im Ausgangstext stehen Platzhalter (${m.join(", ")}) für Bilder (Memes bzw. Diagramme) bzw. die Tabelle ([[tabelle]]). Übernimm JEDEN Platzhalter unverändert als eigene Zeile an die Stelle deines Textes, an der das jeweilige Bild thematisch passt (direkt nach dem Absatz, der es erwähnt).`;
+    return `\nBILDER: Im Ausgangstext stehen Platzhalter (${m.join(", ")}) für Bilder (Memes bzw. Diagramme) bzw. die Tabelle ([[tabelle]]), die Draft-Tabelle ([[draft]]), das Playoff Picture ([[playoffs]]) oder die Galerie ([[galerie]]). Übernimm JEDEN Platzhalter unverändert als eigene Zeile an die Stelle deines Textes, an der das jeweilige Bild thematisch passt (direkt nach dem Absatz, der es erwähnt).`;
   }
   // Fehlende Platzhalter ans Ende hängen, doppelte entfernen
   function keepMarkers(newBody, article) {

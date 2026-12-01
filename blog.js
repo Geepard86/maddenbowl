@@ -302,26 +302,115 @@
   // KICKOFF
   // ======================================================================
 
-  function buildKickoffArticle(state) {
+  // Ausgangslage zum Turnierstart: Modus, Feld (Titelverteidiger, Neulinge, Rückkehrer), Draft.
+  // Bewusst OHNE Spielstände – es wurde ja noch nichts gespielt.
+  function kickoffInfo(state, history) {
+    const players = (state.players || []).filter((p) => p && p.name);
+    const n = players.length;
+    const year = Number(state.config && state.config.year) || null;
+    const norm = (x) => String(MB.normName ? MB.normName(x) : x).trim().toLowerCase();
+    const seasons = [...((history && history.seasons) || [])].filter((t) => !year || Number(t.season) < year).sort((a, b) => (b.season || 0) - (a.season || 0));
+    const last = seasons[0] || null;
+    const lastSt = (last && Array.isArray(last.standings)) ? last.standings : [];
+    const rankLast = new Map(lastSt.map((x) => [norm(x.name), Number(x.rank)]));
+    const appear = (name) => seasons.filter((t) => (t.standings || []).some((x) => norm(x.name) === norm(name))).length;
+    const names = players.map((p) => p.name);
+
+    // Modus
+    const games = new Map(names.map((x) => [x, 0]));
+    (state.matches || []).forEach((m) => { [m.p1, m.p2].forEach((id) => { const p = players.find((q) => q.id === id); if (p) games.set(p.name, (games.get(p.name) || 0) + 1); }); });
+    const perPlayer = Math.max(0, ...games.values());
+    const mode = { players: n, groupGames: (state.matches || []).length, gamesPerPlayer: perPlayer, allInPlayoffs: n === 8 };
+
+    // Feld
+    const champLast = lastSt.find((x) => Number(x.rank) === 1);
+    const maxRank = lastSt.reduce((m, x) => Math.max(m, Number(x.rank) || 0), 0);
+    const tbLast = lastSt.find((x) => Number(x.rank) === maxRank && maxRank > 1);
+    const field = {
+      lastSeason: last ? last.season : null,
+      defender: champLast ? champLast.name : null,
+      defenderIn: !!(champLast && names.some((x) => norm(x) === norm(champLast.name))),
+      tbWinnerLast: tbLast && names.some((x) => norm(x) === norm(tbLast.name)) ? tbLast.name : null,
+      rookies: names.filter((x) => appear(x) === 0),
+      returners: names.filter((x) => appear(x) > 0 && last && !rankLast.has(norm(x))),
+      missing: lastSt.map((x) => x.name).filter((x) => !names.some((y) => norm(y) === norm(x))),
+      champions: names.filter((x) => seasons.some((t) => (t.standings || []).some((y) => Number(y.rank) === 1 && norm(y.name) === norm(x)))),
+    };
+
+    // Draft
+    const ratings = (MB.getTeamRatingsSync && year) ? MB.getTeamRatingsSync(year) : {};
+    const teamName = (t) => {
+      const full = MB.Announcer && MB.Announcer.teamFullName ? MB.Announcer.teamFullName(t) : "";
+      if (full) return full;
+      const hit = (MB.nflTeams || []).find((x) => x.id === t || x.n === t);
+      return hit ? hit.n : t;
+    };
+    const orderCfg = (state.config && Array.isArray(state.config.draftOrder)) ? state.config.draftOrder : [];
+    const pickLog = (state.config && Array.isArray(state.config.draftPicks)) ? state.config.draftPicks : [];
+    const ordered = pickLog.length === players.length ? pickLog.map((nm) => players.find((p) => norm(p.name) === norm(nm))).filter(Boolean)
+      : orderCfg.length ? orderCfg.map((e) => players.find((p) => norm(p.name) === norm(e.name || e))).filter(Boolean) : players;
+    const lastTeam = new Map(((last && last.players) || []).map((p) => [norm(p.name), p.team]));
+    const titleTeams = MB.computeTeamTitleHistory ? MB.computeTeamTitleHistory(history) : new Map();
+    const picks = ordered.map((p, i) => {
+      const e = orderCfg.find((x) => norm(x.name || x) === norm(p.name));
+      const t = titleTeams.get ? titleTeams.get(p.team) : null;
+      return {
+        pick: i + 1, name: p.name, team: teamName(p.team), ovr: ratings[p.team] != null ? Number(ratings[p.team]) : null,
+        reason: e && e.reason ? e.reason : null,
+        sameAsLastYear: lastTeam.has(norm(p.name)) && lastTeam.get(norm(p.name)) === p.team,
+        titleTeam: t && t.count ? `${t.count}× Meister-Team, zuletzt ${t.lastSeason} mit ${t.lastWinnerName}` : null,
+      };
+    });
+    const rated = picks.filter((x) => x.ovr != null).sort((a, b) => b.ovr - a.ovr);
+    const draft = { picks, best: rated[0] || null, worst: rated.length > 1 ? rated[rated.length - 1] : null };
+    return { year, mode, field, draft };
+  }
+
+  function buildKickoffArticle(state, history) {
     const players = state.players || [];
-    const names = players
-      .map((p) => p.name)
-      .filter(Boolean);
+    const names = players.map((p) => p.name).filter(Boolean);
+    let info = null;
+    try { info = kickoffInfo(state, history); } catch (e) { info = null; }
+
+    const modeText = info && info.mode.players
+      ? `Der Modus: In der Gruppenphase bestreitet jeder ${info.mode.gamesPerPlayer} Spiele. Die Tabelle entscheidet über die Seeds – und die sind Gold wert, denn in den Playoffs trifft der beste Seed auf den schwächsten.${info.mode.allInPlayoffs ? " In die Playoffs kommen alle" : " Danach geht es in die Playoffs"}, gespielt wird Double Elimination: Wer verliert, rutscht ins Lower Bracket, wer zweimal verliert, ist raus. Die ersten beiden Ausgeschiedenen machen in der Toilet Bowl den letzten Platz unter sich aus.`
+      : null;
+    const f = info && info.field;
+    const fieldBits = [];
+    if (f) {
+      if (f.defender) fieldBits.push(f.defenderIn ? `Titelverteidiger ${f.defender} ist wieder dabei.` : `Titelverteidiger ${f.defender} fehlt diesmal – der Thron ist also frei.`);
+      const NUM = ["null", "ein", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht"];
+      const num = (k) => NUM[k] || String(k);
+      if (f.rookies.length) fieldBits.push(f.rookies.length === 1 ? `Mit ${f.rookies[0]} gibt es einen Neuling.` : `${num(f.rookies.length).replace(/^./, (c) => c.toUpperCase())} Neulinge sind dabei: ${joinNames(f.rookies)}.`);
+      else fieldBits.push("Neulinge gibt es diesmal keine – alle kennen das Spiel schon.");
+      if (f.returners.length) fieldBits.push(`Zurück nach einer Pause: ${joinNames(f.returners)}.`);
+    }
+    const d = info && info.draft;
+    const draftBits = [];
+    if (d && d.picks.length) {
+      draftBits.push(`Den ersten Pick im Draft hatte ${d.picks[0].name} und entschied sich für die ${d.picks[0].team}.`);
+      if (d.best && d.best.pick !== 1) draftBits.push(`Das stärkste Team auf dem Papier, die ${d.best.team} (${d.best.ovr}), sicherte sich ${d.best.name}.`);
+      const same = d.picks.filter((x) => x.sameAsLastYear);
+      if (same.length) draftBits.push(`${joinNames(same.map((x) => x.name))} ${same.length === 1 ? "bleibt" : "bleiben"} dem Team vom Vorjahr treu.`);
+    }
 
     const parts = [
       pick(KICKOFF_OPENERS),
       names.length
-        ? `Mit dabei sind diesmal ${joinNames(names)}. Jeder startet bei null, jeder hat seine eigene Vorstellung davon, wie diese Saison laufen soll – und spätestens nach den ersten Spielen dürfte sich zeigen, wie belastbar diese Vorstellungen wirklich sind.`
+        ? `${["", "", "", "Drei", "Vier", "Fünf", "Sechs", "Sieben", "Acht", "Neun", "Zehn"][names.length] || names.length} Spieler sind am Start: ${joinNames(names)}. ${fieldBits.join(" ")}`
         : "Das Teilnehmerfeld steht bereit. Jetzt fehlt eigentlich nur noch das erste Spiel.",
-      "Wie immer entscheidet nicht die Papierform, sondern das, was auf dem virtuellen Rasen passiert. Favoriten gibt es natürlich trotzdem – schließlich wäre ein Altima Bowl ohne voreilige Prognosen nur halb so unterhaltsam.",
+      modeText,
+      draftBits.length ? draftBits.join(" ") : null,
       pick(KICKOFF_CLOSERS),
     ];
 
-    return {
+    const a = {
       kind: "kickoff",
       title: "🏈 Der Altima Bowl ist eröffnet!",
       body: paragraphs(parts),
     };
+    if (info) a.data = { kickoff: info };
+    return a;
   }
 
   // ======================================================================
@@ -537,11 +626,34 @@
       "Der Weg zum Ring ist kürzer geworden. Und deutlich unbequemer.",
     ]));
 
+    // Ausschnitt aus dem Playoff Picture (statt Tabelle): letzte Runde mit Ergebnissen + was als Nächstes ansteht
+    const picture = playoffPicture(state);
+    const body = picture.length ? paragraphs([parts[0]]) + "\n\n[[playoffs]]\n\n" + paragraphs(parts.slice(1)) : paragraphs(parts);
     return {
       kind: "progress",
       title: `Power Ranking: Die Playoffs im Überblick (nach ${finishedCount} Spielen)`,
-      body: paragraphs(parts),
+      body,
+      data: picture.length ? { playoff: picture } : undefined,
     };
+  }
+
+  function playoffPicture(state) {
+    try {
+      // Slots derselben Session (z.B. beide Wildcard-Blöcke) zusammenfassen
+      const slots = [];
+      (MB.PLAYOFF_STRUCTURE || []).forEach((sl) => { const lastSl = slots[slots.length - 1]; if (lastSl && lastSl.session === sl.session) lastSl.ids = lastSl.ids.concat(sl.ids); else slots.push({ session: sl.session, ids: [...sl.ids] }); });
+      const real = (m) => m && m.p1 && m.p2 && m.p1.name && m.p2.name && m.p1.id !== -1 && m.p2.id !== -1;
+      const slotMatches = slots.map((sl) => sl.ids.map((id) => MB.getPlayoffMatch(state, id)).filter(real));
+      let last = -1;
+      slotMatches.forEach((ms, i) => { if (ms.some((m) => MB.isFinished(m))) last = i; });
+      const rows = [];
+      const add = (m) => rows.push({ phase: m.phase || m.session || "", a: m.p1.name, b: m.p2.name, s1: MB.isFinished(m) ? m.s1 : null, s2: MB.isFinished(m) ? m.s2 : null });
+      if (last >= 0) slotMatches[last].forEach(add);
+      for (let i = last + 1, open = 0; i < slotMatches.length && open < 4; i++) {
+        slotMatches[i].filter((m) => !MB.isFinished(m)).forEach((m) => { if (open < 4) { add(m); open++; } });
+      }
+      return rows;
+    } catch (e) { return []; }
   }
 
   function buildProgressArticle(state, history, finishedCount, opts) {
@@ -763,12 +875,56 @@
     };
   }
 
+  // Song-Absatz für Beiträge, in die ein Song eingebettet wird (Finale, Champion, Toilet Bowl, Gruppenende)
+  const SONG_PARAS = {
+    regularSeason: "<strong>Der Soundtrack.</strong> MC Altima hat die komplette Gruppenphase in einem Song verarbeitet – direkt hier zum Anhören.",
+    finals: "<strong>Der Soundtrack.</strong> Vor dem Finale treten die beiden Finalisten schon mal musikalisch gegeneinander an – der Song zum Duell, direkt hier zum Anhören.",
+    champion: "<strong>Der Soundtrack.</strong> Der Champion bekommt seinen eigenen Song – zum Feiern jetzt und als Einlaufmusik fürs nächste Jahr. Direkt hier zum Anhören.",
+    toiletBowl: "<strong>Der Soundtrack.</strong> Für die unangenehmste Trophäe der Saison gibt es auch einen eigenen Song – hier zum Anhören.",
+  };
+  function songParagraph(milestone) { return SONG_PARAS[milestone] || "<strong>Der Soundtrack.</strong> Zu diesem Moment gibt es einen eigenen Song – hier zum Anhören."; }
+  // Patch, um einen später fertig gewordenen Song in einen schon veröffentlichten Beitrag einzubauen
+  function songPatch(article, milestone, url) {
+    const body = String((article && article.body) || "");
+    return {
+      body: /Der Soundtrack\./.test(body) ? body : body + "\n\n" + songParagraph(milestone),
+      data: { ...((article && article.data) || {}), song: url, songMilestone: milestone },
+    };
+  }
+  function songOf(state, milestone, opts) {
+    return (opts && opts.songUrl) || (state && state.songs && state.songs[milestone]) || null;
+  }
+
+  // Kurzes Power Ranking zum Ende der Gruppenphase – Träger für MC Altimas Song
+  function buildGroupEndRankingArticle(state, history, songUrl) {
+    const sorted = [...(state.players || [])].filter((p) => p && p.name).sort((a, b) => (b.wins || 0) - (a.wins || 0) || (b.diff || 0) - (a.diff || 0));
+    if (!sorted.length) return null;
+    const table = sorted.map((p, i) => ({ rank: i + 1, name: p.name, w: p.wins || 0, l: Math.max(0, (p.played || 0) - (p.wins || 0)), diff: p.diff || 0 }));
+    const top = sorted.slice(0, 2).map((p) => p.name), bottom = sorted.slice(-2).map((p) => p.name);
+    const parts = [
+      pick([
+        `Die Gruppenphase ist durch. ${sorted[0].name} beendet sie auf Platz 1 – und damit steht auch die Setzliste für die Playoffs.`,
+        `Schluss, aus, Gruppenphase vorbei: Ganz oben steht ${sorted[0].name}, ab jetzt zählt nur noch der K.-o.-Modus.`,
+      ]),
+      `${joinNames(top)} gehen mit der besten Ausgangslage in die Playoffs, ${joinNames(bottom)} müssen den beschwerlichen Weg gehen.`,
+      songParagraph("regularSeason"),
+    ];
+    const a = {
+      kind: "progress",
+      title: "🎤 Power Ranking zum Ende der Gruppenphase",
+      body: paragraphs([parts[0]]) + "\n\n[[tabelle]]\n\n" + paragraphs(parts.slice(1)),
+      data: { standings: table, short: true, finishedCount: (state.matches || []).length },
+    };
+    if (songUrl) { a.data.song = songUrl; a.data.songMilestone = "regularSeason"; }
+    return a;
+  }
+
   // ======================================================================
   // FINALE
   // ======================================================================
 
-  function buildFinalsArticle(record) {
-    return {
+  function buildFinalsArticle(record, ctx) {
+    return withSong({
       kind: "finals",
       title: "🎬 Das Finale ist perfekt",
 
@@ -777,15 +933,15 @@
 
         "Damit ist die Ausgangslage klar: Noch ein Spiel entscheidet darüber, wer den Ring bekommt. Alles, was bis hierhin passiert ist, zählt jetzt vor allem als Vorgeschichte.",
       ]),
-    };
+    }, "finals", ctx);
   }
 
   // ======================================================================
   // CHAMPION
   // ======================================================================
 
-  function buildChampionArticle(record) {
-    return {
+  function buildChampionArticle(record, ctx) {
+    return withSong({
       kind: "champion",
       title: "👑 Wir haben einen neuen Altima Bowl Champion!",
 
@@ -794,7 +950,15 @@
 
         "Damit endet die Saison dort, wo sie angefangen hat: mit der Frage, wer am Ende ganz oben steht. Jetzt ist die Antwort bekannt – und der Name des Champions ist für die Geschichte des Altima Bowl notiert.",
       ]),
-    };
+    }, "champion", ctx);
+  }
+  // Song (falls schon fertig) direkt beim Bauen einbetten
+  function withSong(article, milestone, ctx) {
+    const url = songOf(ctx && ctx.state, milestone, ctx);
+    if (!url) return article;
+    article.body += "\n\n" + songParagraph(milestone);
+    article.data = { ...(article.data || {}), song: url, songMilestone: milestone };
+    return article;
   }
 
   // ======================================================================
@@ -1286,10 +1450,24 @@
     if (highTotal) facts.push(`Punktreichstes Spiel: ${highTotal.a} gegen ${highTotal.b} mit zusammen ${highTotal.total} Punkten.`);
     parts.push(`<strong>Die Zahlen.</strong> ${facts.join(" ")}`);
 
-    // Die Toilet Bowl bekommt einen eigenen Beitrag (buildToiletBowlArticle).
-    const champSong = (opts && opts.songUrl) || (state.songs && state.songs.champion) || null;
-    if (champSong) {
-      parts.push(`<strong>Der Soundtrack.</strong> Zum Titel von ${champion.name} gibt es den passenden Song – direkt hier zum Anhören.`);
+    // Toilet Bowl (ausführlich im eigenen Beitrag) – hier nur kurz erwähnt
+    const tbm = MB.getPlayoffMatch(state, "tb");
+    const tbW = tbm ? MB.winnerOf(tbm) : null, tbL = tbm ? MB.loserOf(tbm) : null;
+    if (tbW && tbL) {
+      parts.push(`<strong>Am anderen Ende.</strong> Die Toilet Bowl gewinnt ${tbW.name} mit ${Math.max(tbm.s1, tbm.s2)}:${Math.min(tbm.s1, tbm.s2)} gegen ${tbL.name} – und rutscht damit nach unserem Regelwerk auf den letzten Platz der Endtabelle. ${tbL.name} klettert durch die Niederlage nach oben. Der Trost für ${tbW.name}: Pick Nummer 1 im nächsten Draft.`);
+    }
+
+    // Draft-Reihenfolge fürs nächste Jahr (bei gleichem Teilnehmerfeld)
+    const draft = computeNextDraft(state, history, ordered);
+    if (draft && draft.order.length) {
+      parts.push(`<strong>Der Draft ${draft.season}.</strong> Treten nächstes Jahr dieselben Spieler an, steht die Draft-Reihenfolge schon fest: Nach unserem Regelwerk pickt der Toilet-Bowl-Sieger zuerst, danach geht es von hinten nach vorn durch die Endtabelle – der Champion wählt zuletzt. Neue Spieler sortieren sich direkt hinter Pick 1 ein (Rookies werden ausgelost, danach Comebacks mit nur einer Teilnahme), Rückkehrer mit mehreren früheren Turnieren hängen sich hinten an, sortiert nach der Ewigen Tabelle.`);
+      parts.push("[[draft]]");
+    }
+
+    const gallery = (opts && Array.isArray(opts.gallery)) ? opts.gallery.filter((g) => g && g.url) : [];
+    if (gallery.length) {
+      parts.push(`<strong>Das Turnier in Bildern und Songs.</strong> Alle Memes, Statistik-Kuriositäten und Songs dieser Saison noch einmal zum Durchblättern.`);
+      parts.push("[[galerie]]");
     }
 
     const wrapComments = buildCommentParagraph(opts && opts.comments);
@@ -1302,8 +1480,23 @@
       body: paragraphs(parts),
       data: { champion: champion.name, runnerUp: runnerUp.name },
     };
-    if (champSong) { article.media_url = champSong; article.media_type = "audio"; }
+    if (draft && draft.order.length) article.data.draft = draft;
+    if (gallery.length) article.data.gallery = gallery.slice(0, 40);
     return article;
+  }
+
+  // Draft-Reihenfolge für die nächste Saison: Endtabelle dieses Turniers als
+  // "Vorjahr" anhängen und die normale Draft-Logik (MB.computeDraftOrder) laufen lassen.
+  function computeNextDraft(state, history, ordered) {
+    try {
+      if (!MB.computeDraftOrder || !ordered || !ordered.length) return null;
+      const seasons = (history && history.seasons) || [];
+      const thisSeason = Number(state.config && state.config.year) || (seasons.reduce((m, t) => Math.max(m, Number(t.season) || 0), 0) + 1);
+      const standings = ordered.map((p, i) => ({ name: p.name, rank: i + 1 }));
+      const h2 = { ...(history || {}), seasons: [...seasons.filter((t) => Number(t.season) !== thisSeason), { season: thisSeason, standings }] };
+      const order = MB.computeDraftOrder(h2, ordered.map((p) => p.name)).map((e, i) => ({ pick: i + 1, name: e.name, reason: e.reason }));
+      return { season: thisSeason + 1, order };
+    } catch (e) { return null; }
   }
 
   // ======================================================================
@@ -1319,7 +1512,7 @@
     if (!tb || !winner || !loser) return null;
 
     const ws = Math.max(tb.s1, tb.s2), ls = Math.min(tb.s1, tb.s2);
-    const song = (opts && opts.songUrl) || (state.songs && state.songs.toiletBowl) || null;
+    const song = songOf(state, "toiletBowl", opts);
     const parts = [
       pick([
         `Es gibt Siege, auf die man stolz ist. Und es gibt diesen: ${winner.name} gewinnt die Toilet Bowl gegen ${loser.name} mit ${ws}:${ls} – und landet damit ganz unten in der Endtabelle.`,
@@ -1328,7 +1521,7 @@
       `Die Regel ist gnadenlos: Wer die Toilet Bowl gewinnt, rutscht in der Gesamtwertung auf den letzten Platz. ${loser.name} klettert durch die Niederlage dagegen in der Tabelle nach oben.`,
       `Immerhin gibt es einen Trost: ${winner.name} hat sich damit den allerersten Pick im Draft des nächsten Jahres gesichert.`,
     ];
-    if (song) parts.push(`<strong>Der Soundtrack.</strong> Für die unangenehmste Trophäe der Saison gibt es auch einen eigenen Song – hier zum Anhören.`);
+    if (song) parts.push(songParagraph("toiletBowl"));
     parts.push(pick([
       "Damit ist auch die letzte Rechnung der Saison beglichen. Wer nächstes Jahr nicht hier landen will, weiß, was zu tun ist.",
       "Die Toilet Bowl ist entschieden – und die Erkenntnis bleibt: Manchmal ist Verlieren die bessere Platzierung.",
@@ -1340,7 +1533,7 @@
       body: paragraphs(parts),
       data: { winner: winner.name, loser: loser.name },
     };
-    if (song) { article.media_url = song; article.media_type = "audio"; }
+    if (song) { article.data.song = song; article.data.songMilestone = "toiletBowl"; }
     return article;
   }
 
@@ -1362,6 +1555,24 @@
   // SUPABASE
   // ======================================================================
 
+  // Kandidaten fürs Vorschaubild: Hauptbild, dann weitere Bilder (Memes, Korrelations-Chart)
+  function coverCandidates(a) {
+    const c = [];
+    if (a && a.media_type === "image" && a.media_url) c.push(a.media_url);
+    ((a && a.data && a.data.extra_media) || []).forEach((u) => { if (u && !c.includes(u)) c.push(u); });
+    return c;
+  }
+  function coverOf(a) {
+    const d = (a && a.data) || {};
+    if (d.cover) return d.cover === "category" ? "category:" + a.kind : d.cover;
+    return coverCandidates(a)[0] || "category:" + (a && a.kind);
+  }
+  // Erstes Bild, das keiner der letzten Beiträge als Vorschau nutzt; sonst das Kategorie-Bild
+  function pickCover(article, recent) {
+    const used = new Set((recent || []).slice(0, 6).map(coverOf));
+    return coverCandidates(article).find((u) => !used.has(u)) || "category";
+  }
+
   let lastPushArticleError = null; // Diagnose-Hilfe für publishSpuriousToBlog() u.ä., siehe getLastPushArticleError()
 
   async function pushArticle(tournamentId, article) {
@@ -1373,6 +1584,14 @@
     const sb = MB.getSupabaseClient();
 
     if (!sb || !tournamentId) return null;
+
+    // Vorschaubild (Teilen-Vorschau): nie dasselbe Bild wie in den letzten Beiträgen
+    try {
+      if (coverCandidates(article).length) {
+        const recent = await fetchArticles(tournamentId, 8);
+        article.data = { ...(article.data || {}), cover: pickCover(article, recent) };
+      }
+    } catch (e) { /* optional */ }
 
     const { data, error } = await sb
       .from("blog_articles")
@@ -1439,6 +1658,9 @@
 
     if (patch.media_type !== undefined)
       allowed.media_type = patch.media_type;
+
+    if (patch.data !== undefined)
+      allowed.data = patch.data;
 
     const { data, error } = await sb
       .from("blog_articles")
@@ -1662,6 +1884,8 @@
     buildProgressArticle: withFacts(buildProgressArticle, (state, history, count) => ({ state, history, finishedCount: count })),
     buildCommentParagraph,
     buildRecordArticle: withFacts(buildRecordArticle, (record, c) => ({ record, state: c && c.state, history: c && c.history })),
+    buildGroupEndRankingArticle: withFacts(buildGroupEndRankingArticle, (state, history) => ({ state, history, finishedCount: (state && state.matches || []).length })),
+    songPatch, computeNextDraft, kickoffInfo, pickCover, coverOf,
     buildSongArticle: withFacts(buildSongArticle, (milestone, url, c) => ({ milestone, state: c && c.state, history: c && c.history })),
     buildFinalsArticle: withFacts(buildFinalsArticle, (record, c) => ({ record, state: c && c.state, history: c && c.history })),
     buildChampionArticle: withFacts(buildChampionArticle, (record, c) => ({ record, state: c && c.state, history: c && c.history })),

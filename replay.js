@@ -30,7 +30,8 @@
   }
   const recomputeStandings = (st) => global.MB.recomputeStandings(st);
 
-  function run({ state: srcState, history, year }) {
+  // songs: optional { milestone: url } – echte (hochgeladene) Beispiel-Songs statt Platzhalter
+  function run({ state: srcState, history, year, songs }) {
     const MB = global.MB, A = MB.Announcer, B = MB.Blog, R = MB.Records, Mu = MB.Music;
     const names = A.getSpeakerNames();
     const out = [];      // Ansagen-Transkript
@@ -64,7 +65,7 @@
     const article = (a, when) => {
       if (!a) return;
       stats.articles++;
-      articlesList.push({ kind: a.kind, title: a.title, body: a.body, facts: a.facts, _names: a._names, media_url: a.media_url, data: a.data, when, _record: a._record || null });
+      articlesList.push({ kind: a.kind, title: a.title, body: a.body, facts: a.facts, _names: a._names, media_url: a.media_url, media_type: a.media_type, data: a.data, when, _record: a._record || null });
       blog.push("", "=".repeat(72), `${a.title || "(ohne Titel)"}`, `   Art: ${a.kind || "?"}  ·  erschienen: ${when}`, "=".repeat(72), strip(a.body));
       if (a.media_url) blog.push(`   [Medium eingebettet: ${a.media_type || "?"}]`);
       const issues = A.lintText(strip(a.body), { names: playerList, speech: false });
@@ -75,6 +76,9 @@
     A.resetVariety();
     const final = cloneState(srcState);
     const work = cloneState(srcState);
+    work.songs = {}; // Songs entstehen im Replay neu (Platzhalter-URLs)
+    const FAKE_SONG = "https://example.invalid/song.mp3";
+    const songUrl = (ms) => (songs && songs[ms]) || FAKE_SONG;
     // alle Ergebnisse zurücksetzen, die Originalwerte merken wir uns
     const groupOrig = work.matches.map((m) => ({ s1: m.s1, s2: m.s2 }));
     work.matches.forEach((m) => { m.s1 = null; m.s2 = null; });
@@ -249,7 +253,9 @@
         }
       } catch (e) { note(`Ansage für dieses Spiel fehlgeschlagen: ${e.message}`); console.warn("Replay Ansage:", e); }
 
-      // Song-Anmoderation + Song-Blogbeitrag (danach ggf. die zurückgehaltene Vorschau)
+      // Song-Anmoderation (danach ggf. die zurückgehaltene Vorschau). Die Song-Beiträge kommen
+      // wie live erst NACH den Rekord-/Meilenstein-Beiträgen dieses Spiels (live dauert ein Song Minuten).
+      const songArticles = [];
       newMiles.forEach((ms) => {
         const label = (MS_LABEL[ms] && MS_LABEL[ms].label) || ms;
         out.push(`   [SONG-MOMENT: ${label}]`);
@@ -257,7 +263,11 @@
           const performers = songPerformers(ms, work);
           A.getSongAnnounceSegments(ms, performers).forEach((s) => say(s.role, s.text));
           note("Song wird hier abgespielt (Musikvideo auf der Song-Bühne)");
-          article(B.buildSongArticle(ms, "https://example.invalid/song.mp3", { state: work, history }), `nach Spiel ${n} (${label})`);
+          const SONG = songUrl(ms);
+          work.songs[ms] = SONG;
+          // wie live: Gruppenphase -> kurzes Power Ranking; Finale/Champion/Toilet Bowl -> in den jeweiligen Beitrag; sonst eigener Song-Beitrag
+          if (ms === "regularSeason") songArticles.push([B.buildGroupEndRankingArticle(work, history, SONG), `nach Spiel ${n} (${label}, Power Ranking mit Song)`]);
+          else if (!["finals", "champion", "toiletBowl"].includes(ms)) songArticles.push([B.buildSongArticle(ms, SONG, { state: work, history }), `nach Spiel ${n} (${label})`]);
         } catch (e) { console.warn("Replay Song:", e); warnings.push(`Song ${ms}: ${e.message}`); }
       });
       if (pendingPreview) { try { pendingPreview(); } catch (e) { /* egal */ } pendingPreview = null; }
@@ -271,11 +281,21 @@
           flags[rec.type] = true;
           article(rec.type === "finals" ? B.buildFinalsArticle(rec, { state: work, history }) : B.buildChampionArticle(rec, { state: work, history }), `nach Spiel ${n}`);
           if (rec.type === "champion") {
-            const fakeSongs = { champion: "https://example.invalid/song.mp3", toiletBowl: "https://example.invalid/song.mp3" };
-            article(B.buildWrapUpArticle(work, history, { songUrl: fakeSongs.champion }), `nach Spiel ${n} (Abschluss)`);
-            article(B.buildToiletBowlArticle(work, history, { songUrl: fakeSongs.toiletBowl }), `nach Spiel ${n} (Toilet Bowl)`);
+            // Galerie wie live: alle Bilder und Songs der bisherigen Beiträge
+            const gallery = [], seen = new Set();
+            const add = (type, url, label) => { if (url && !seen.has(url + label)) { seen.add(url + label); gallery.push({ type, url, label }); } };
+            articlesList.forEach((x) => {
+              const d = x.data || {};
+              if (x.media_type === "image" && x.media_url) add("image", x.media_url, x.title);
+              (d.extra_media || []).forEach((u) => add("image", u, x.title));
+              if (x.media_type === "audio" && x.media_url) add("audio", x.media_url, x.title);
+              if (d.song) add("audio", d.song, x.title);
+            });
+            article(B.buildWrapUpArticle(work, history, { gallery }), `nach Spiel ${n} (Abschluss)`);
+            article(B.buildToiletBowlArticle(work, history), `nach Spiel ${n} (Toilet Bowl)`);
           }
         });
+        songArticles.forEach(([a, when]) => article(a, when));
         if (B.isProgressArticleDue(work, progressSoFar)) {
           progressSoFar++;
           article(B.buildProgressArticle(work, history, B.countFinishedMatches(work)), `nach Spiel ${n} (Power Ranking)`);

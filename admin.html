@@ -313,7 +313,7 @@
           <div id="songMomentsPanel"></div>
           <div style="margin-top:14px; padding-top:12px; border-top:1px solid #22304366;">
             <div style="font-weight:700; margin-bottom:6px;">📤 Eigenen Song hochladen</div>
-            <div class="hint" style="font-size:.8em; opacity:.75; margin-bottom:6px;">Z. B. direkt auf elevenlabs.io erzeugt. Die App baut das Musikvideo selbst; der Songtext (optional) wird als Untertitel gleichmäßig über den Song verteilt.</div>
+            <div class="hint" style="font-size:.8em; opacity:.75; margin-bottom:6px;">Z. B. direkt auf elevenlabs.io erzeugt. Die App baut das Musikvideo selbst; der Songtext (optional) wird als Untertitel gleichmäßig über den Song verteilt. Der zuletzt hochgeladene Song je Anlass wird außerdem in den Blog-Testläufen (Nachspielen, KI-Vergleich) eingebaut.</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
               <select id="upSongMs" style="width:auto;">
                 <option value="regularSeason">Gruppenphase beendet</option><option value="firstElimination">Erstes Ausscheiden</option><option value="toiletBowl">Toilet Bowl</option>
@@ -1913,7 +1913,9 @@ function isFinished(match) { return MB.isFinished(match); }
       previewContainer.innerHTML = html;
     }
 
+    let draftPickLog = []; // tatsächliche Pick-Reihenfolge dieser Draft-Show (für den Kickoff-Beitrag)
     function finalizeDraw(name) {
+      draftPickLog = draftPickLog.filter((x) => x !== name).concat(name);
       const randomIndex = Math.floor(Math.random() * availableSlots.length);
       const chosenSlot = availableSlots.splice(randomIndex, 1)[0];
 
@@ -2251,6 +2253,8 @@ document.querySelectorAll('.draft-row').forEach(row => {
       state.matches = state.slots.flat();
       state.playoffMatches = [];
       state.currentView = 'running';
+      // tatsächliche Draft-Reihenfolge merken (Kickoff-Beitrag: erster Pick, Teams …)
+      { const nm = new Set(state.players.map(p => p.name)); const log = draftPickLog.filter(x => nm.has(x)); state.config = { ...(state.config || {}), draftPicks: log.length === state.players.length ? log : null }; }
 
       renderAll();
       if (isAdmin) {
@@ -2544,7 +2548,7 @@ const ringsHtml = rings > 0
         // (generieren/überspringen), BEVOR die Ansage für dieses Spiel
         // gebaut wird - so kann der Kommentator schon wissen, ob (und dass)
         // gerade ein Song entstanden ist.
-        const songMoment = await maybeHandleSongMoment();
+        const songMoment = await maybeHandleSongMoment({ homeName, awayName, s1: match.s1, s2: match.s2 });
 
         // Ein frisches Interview wird nach der Ergebnis-Ansage in der Show vorgelesen (Ansage-Warteschlange)
 
@@ -2569,6 +2573,7 @@ const ringsHtml = rings > 0
           upcoming: upcomingWithPrep,
           songMilestone: songMoment.milestone,
           songGenerated: songMoment.generated,
+          songPending: !!songMoment.pending,
         });
 
         // Der eigentliche Song (falls generiert) wird NACH der Spielansage
@@ -3756,13 +3761,41 @@ function renderRanking() {
         const tid = MB.getCurrentTournamentId() || 'eigene-songs';
         const url = await MB.Music.uploadSongToStorage(blob, tid, ms);
         if (document.getElementById('upSongBlog').checked && ms !== 'trailer' && MB.getCurrentTournamentId()) {
-          await MB.Blog.pushArticle(tid, MB.Blog.buildSongArticle(ms, url, { state, history }));
+          state.songs = { ...(state.songs || {}), [ms]: url };
+          await publishSongForMilestone(tid, ms, url);
         }
         if (ms === 'trailer') { try { await MB.setAppConfig('trailer_song', url); } catch (e) { /* egal */ } }
+        else {
+          // als Beispiel-Song für die Blog-Testläufe merken (je Anlass der zuletzt hochgeladene)
+          try { const cur = await loadTestSongs(); cur[ms] = url; await MB.setAppConfig('test_songs', JSON.stringify(cur)); testSongsCache = cur; } catch (e) { console.warn('Beispiel-Song merken:', e); }
+        }
         say('Hochgeladen – Musikvideo startet …');
         runSongShow(ms === 'trailer' ? 'champion' : ms, url, { test: !MB.getCurrentTournamentId() });
       } catch (e) { say('Fehler: ' + (e.message || e)); }
     }
+    // Hochgeladene Beispiel-Songs (je Anlass der neueste) für Blog-Testläufe/Nachspielen.
+    // Quelle: app_config "test_songs"; ältere Uploads (vor dieser Funktion) notfalls aus dem Speicherordner.
+    let testSongsCache = null;
+    async function loadTestSongs() {
+      if (testSongsCache) return { ...testSongsCache };
+      let out = {};
+      try { const raw = await MB.getAppConfig('test_songs'); if (raw) out = JSON.parse(raw) || {}; } catch (e) { out = {}; }
+      try {
+        const sb = MB.getSupabaseClient();
+        const { data } = await sb.storage.from('mb-songs').list('eigene-songs', { limit: 200, sortBy: { column: 'name', order: 'desc' } });
+        (data || []).forEach((f) => {
+          const m = String(f.name || '').match(/^(regularSeason|firstElimination|finals|champion|toiletBowl)-(\d+)\.mp3$/);
+          if (m && !out[m[1]]) out[m[1]] = sb.storage.from('mb-songs').getPublicUrl('eigene-songs/' + f.name).data.publicUrl;
+        });
+      } catch (e) { /* Ordner nicht lesbar – dann nur app_config */ }
+      testSongsCache = out;
+      return { ...out };
+    }
+    function testSongsNote(songs) {
+      const n = Object.keys(songs || {}).length;
+      return n ? ` · ${n} hochgeladene${n === 1 ? 'r' : ''} Beispiel-Song${n === 1 ? '' : 's'} eingebaut (${Object.keys(songs).map(k => SONG_LABEL[k] || k).join(', ')})` : ' · keine hochgeladenen Beispiel-Songs (Platzhalter)';
+    }
+
     function runSongShow(milestone, url, opts) {
       opts = opts || {};
       const settings = MB.Announcer.getTtsSettings();
@@ -3893,9 +3926,57 @@ function renderRanking() {
       });
       if (result.testMode) return result;
       state.songs = { ...(state.songs || {}), [milestone]: result.url };
-      MB.Blog.pushArticle(tournamentId, MB.Blog.buildSongArticle(milestone, result.url, { state, history }));
+      publishSongForMilestone(tournamentId, milestone, result.url).catch((e) => console.warn('Song-Beitrag:', e));
       renderSongMomentsPanel();
       return result;
+    }
+
+    // Wohin ein fertiger Song im Blog kommt:
+    // - Gruppenphase beendet -> eigenes kurzes Power Ranking mit Song
+    // - Finale (Duell-Song vorm Spiel) -> in den Finale-Beitrag
+    // - Champion (Flex-/Einlaufsong fürs nächste Jahr) -> in den Champion-Beitrag
+    // - Toilet Bowl -> in den Toilet-Bowl-Beitrag
+    // - sonst (erstes Ausscheiden) -> eigener Song-Beitrag
+    // Ist der Zielbeitrag noch nicht da, nimmt ihn der Beitrag beim Bauen aus state.songs mit;
+    // ist er schon veröffentlicht, wird der Song nachträglich eingebaut.
+    const SONG_TARGET_KIND = { finals: 'finals', champion: 'champion', toiletBowl: 'toiletbowl' };
+    async function publishSongForMilestone(tid, milestone, url) {
+      if (!tid || !url) return null;
+      if (milestone === 'regularSeason') {
+        const a = MB.Blog.buildGroupEndRankingArticle(state, history, url);
+        if (a) return MB.Blog.pushArticle(tid, a);
+      }
+      const kind = SONG_TARGET_KIND[milestone];
+      if (kind) {
+        // Toilet-Bowl-Beitrag erscheint erst mit dem Abschluss nach dem Finale und nimmt den Song dann selbst mit
+        if (kind === 'toiletbowl' && !MB.winnerOf(MB.getPlayoffMatch(state, 'gf'))) return null;
+        for (let i = 0; i < 12; i++) { // bis zu ~3 Minuten auf den Zielbeitrag warten (Meme-Wartezeit o.ä.)
+          const list = await MB.Blog.fetchArticles(tid, 80);
+          const hit = (list || []).find((a) => a.kind === kind);
+          if (hit) return (hit.data && hit.data.song) ? hit : MB.Blog.updateArticle(hit.id, MB.Blog.songPatch(hit, milestone, url));
+          await new Promise((r) => setTimeout(r, 15000));
+        }
+      }
+      return MB.Blog.pushArticle(tid, MB.Blog.buildSongArticle(milestone, url, { state, history }));
+    }
+
+    // Galerie für den Turnierrückblick: alle Bilder (Memes, Korrelationen) und Songs der Saison
+    const SONG_LABEL = { regularSeason: 'Song zur Gruppenphase', firstElimination: 'Song zum ersten Ausscheiden', finals: 'Song zum Finale', champion: 'Song des Champions', toiletBowl: 'Song zur Toilet Bowl' };
+    async function collectSeasonGallery(tid) {
+      const list = ((await MB.Blog.fetchArticles(tid, 300)) || []).slice().reverse(); // chronologisch
+      const out = [], seen = new Set();
+      const add = (type, url, label) => { if (url && !seen.has(url)) { seen.add(url); out.push({ type, url, label }); } };
+      const clean = (t) => (MB.Blog.cleanTitle ? MB.Blog.cleanTitle(t) : (t || '')).replace(/<[^>]*>/g, '');
+      list.forEach((a) => {
+        const d = a.data || {};
+        const info = (i) => String((d.imageInfo || [])[i] || '').replace(/^\s*\[\[bild:\d+\]\]\s*=\s*/, '').replace(/\s*\(direkt nach[^)]*\)/, '').trim();
+        if (a.media_type === 'image' && a.media_url) add('image', a.media_url, info(0) || clean(a.title));
+        (d.extra_media || []).forEach((u, i) => add('image', u, info(i + 1) || clean(a.title)));
+        if (a.media_type === 'audio' && a.media_url) add('audio', a.media_url, SONG_LABEL[d.milestone] || clean(a.title));
+        if (d.song) add('audio', d.song, SONG_LABEL[d.songMilestone] || clean(a.title));
+      });
+      Object.entries(state.songs || {}).forEach(([k, u]) => add('audio', u, SONG_LABEL[k] || 'Song'));
+      return out;
     }
 
     async function generateMilestoneSong(milestone) {
@@ -4041,7 +4122,49 @@ function renderRanking() {
       localStorage.setItem('mb_song_auto', JSON.stringify({ ...a, log: [...(a.log || []), line].slice(-10) })); drawSongAutoBox();
       try { const t = document.createElement('div'); t.textContent = '🎵 ' + msg; t.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:#13203a;border:1px solid #c99700;color:#fff;padding:10px 14px;border-radius:10px;font-size:.9em;max-width:360px;'; document.body.appendChild(t); setTimeout(() => t.remove(), 7000); } catch (e) { /* egal */ }
     }
-    async function autoGenerateSong(key) {
+    // Anmoderation für einen Song, der erst Minuten nach der Ergebnis-Ansage fertig wird:
+    // knüpft ans Ergebnis von vorhin an.
+    function lateSongIntro(key, ctx) {
+      if (!ctx || ctx.s1 == null || ctx.s2 == null) return null;
+      const sn = (n) => (MB.Announcer.speechName ? MB.Announcer.speechName(n) : n);
+      const homeWon = ctx.s1 > ctx.s2;
+      const w = sn(homeWon ? ctx.homeName : ctx.awayName), l = sn(homeWon ? ctx.awayName : ctx.homeName);
+      const score = `${Math.max(ctx.s1, ctx.s2)} zu ${Math.min(ctx.s1, ctx.s2)}`;
+      const pickOne = (a) => a[Math.floor(Math.random() * a.length)];
+      return ({
+        regularSeason: pickOne([`Wie versprochen: Seit dem ${score} von ${w} gegen ${l} ist die Gruppenphase vorbei – und MC Altima hat sie in einem Song verarbeitet. Hier ist er:`, `Wir hatten es angekündigt: Die Gruppenphase ist Geschichte, und MC Altima ist fertig im Studio. Hört rein:`]),
+        firstElimination: pickOne([`Kurz zurück zum ${score} von ${w} gegen ${l}: Für ${l} war das das Aus – und dazu gibt es jetzt den angekündigten Song:`, `Wir hatten es angekündigt: ${l} ist als Erster raus, und dafür gibt es jetzt einen eigenen Song:`]),
+        finals: pickOne([`Wir hatten es angekündigt: Seit dem ${score} von ${w} gegen ${l} steht das Finale – und hier ist der Titelsong dazu:`, `Der Song zum Finale ist fertig! Zur Erinnerung: Mit dem Sieg gegen ${l} hat ${w} das Finale komplett gemacht. Hier kommt die Musik zum Showdown:`]),
+        champion: pickOne([`Und da ist sie, die angekündigte Siegerhymne von ${w}:`, `Die Siegerhymne ist fertig – ${w}, das ist dein Song:`]),
+        toiletBowl: `Der angekündigte Song zur Toilet Bowl ist fertig. Hört rein:`,
+      })[key] || null;
+    }
+    // Rückführung nach dem späten Song: zurück zum Spielbetrieb, ggf. mit der nächsten Paarung
+    function lateSongAfter(key, resultsAtStart) {
+      if (key === 'champion') return null;
+      const back = ['Starker Track! Zurück aufs Feld.', 'Ohrwurm garantiert. Und jetzt wieder Football.', 'Applaus fürs Studio – zurück zum Spielbetrieb.'][Math.floor(Math.random() * 3)];
+      let next = null;
+      try { next = (MB.getUpcomingMatches(state, { limit: 1 }) || [])[0]; } catch (e) { next = null; }
+      // Nur wenn seitdem kein neues Ergebnis kam, läuft (bzw. kommt) noch dieselbe Paarung wie bei der Ansage
+      if (next && countFinishedResults() === resultsAtStart) {
+        const sn = (n) => (MB.Announcer.speechName ? MB.Announcer.speechName(n) : n);
+        return `${back} Weiter geht's mit ${sn(next.homeName)} gegen ${sn(next.awayName)}.`;
+      }
+      return back;
+    }
+    function countFinishedResults() {
+      return [...(state.matches || []), ...(state.playoffMatches || [])].filter((m) => m && m.s1 != null && m.s2 != null).length;
+    }
+    const LATE_SONG_FAIL_LINES = {
+      regularSeason: 'Kleine Panne im Studio: Der Song zur Gruppenphase hat es leider nicht rechtzeitig fertig geschafft. Weiter im Programm.',
+      firstElimination: 'Der angekündigte Abschiedssong ist leider im Studio hängen geblieben. Weiter im Programm.',
+      finals: 'Schlechte Nachricht aus dem Studio: Der Titelsong zum Finale hat es leider nicht rechtzeitig geschafft. Das Finale findet trotzdem statt.',
+      champion: 'Die Siegerhymne hat es leider nicht aus dem Studio geschafft. Feiern dürfen wir trotzdem.',
+      toiletBowl: 'Der Song zur Toilet Bowl ist leider im Studio hängen geblieben. Vielleicht besser so.',
+    };
+
+    async function autoGenerateSong(key, resultCtx) {
+      const resultsAtStart = countFinishedResults();
       const a = songAutoSettings();
       const label = MUSIC_MILESTONE_LABELS[key] || key;
       const styleSel = document.getElementById(`songStyle-${key}`);
@@ -4058,18 +4181,22 @@ function renderRanking() {
           const result = await withTimeout(generateAndRecordSong(key, opts), 5 * 60 * 1000);
           if (!result || !result.url) throw new Error('keine Song-URL erhalten');
           songAutoLog(`${label}: fertig – läuft nach der aktuellen Ansage.`);
-          MB.Announcer.announceSong(key, result.url, songAnnounceOpts(key));
+          MB.Announcer.announceSong(key, result.url, { ...songAnnounceOpts(key), intro: lateSongIntro(key, resultCtx), after: lateSongAfter(key, resultsAtStart) });
           return;
         } catch (e) {
           console.warn('Auto-Song', key, 'Versuch', attempt, e);
           if (attempt === 1) { songAutoLog(`${label}: Fehler (${e.message}) – neuer Versuch in 20 s.`); await new Promise(r => setTimeout(r, 20000)); }
-          else { songAutoLog(`${label}: ausgelassen (${e.message}).`); adminAlert('Song ausgelassen', `${label}: ${e.message}`); }
+          else {
+            songAutoLog(`${label}: ausgelassen (${e.message}).`); adminAlert('Song ausgelassen', `${label}: ${e.message}`);
+            // Die Ansage hat den Song angekündigt -> kurz auflösen, damit es nicht ins Leere läuft
+            try { MB.Announcer.announceLine(LATE_SONG_FAIL_LINES[key]); } catch (e2) { /* egal */ }
+          }
         }
       }
     }
     setTimeout(drawSongAutoBox, 1000);
 
-    async function maybeHandleSongMoment() {
+    async function maybeHandleSongMoment(resultCtx) {
       if (!isAdmin) return { milestone: null, generated: false };
       const settings = MB.Announcer.getTtsSettings();
       if (settings.provider !== 'elevenlabs' || !settings.apiKey) return { milestone: null, generated: false };
@@ -4082,7 +4209,8 @@ function renderRanking() {
           songMomentFlags[key] = true; // sofort markieren, egal wie entschieden wird - kein zweites Popup dafür
           // Automatik: ohne Popup im Hintergrund erzeugen, die Ansage läuft sofort weiter;
           // der Song kommt in die Ansage-Warteschlange, sobald er fertig ist.
-          if (songAutoSettings().enabled) { autoGenerateSong(key); return { milestone: null, generated: false }; }
+          // Der Kommentator kündigt den Song beim Ergebnis schon an (songPending).
+          if (songAutoSettings().enabled) { autoGenerateSong(key, resultCtx); return { milestone: key, generated: false, pending: true }; }
           const decision = await promptSongMomentPopup(key);
           return { milestone: key, generated: !!decision.generated, url: decision.url || null };
         }
@@ -4829,7 +4957,9 @@ function renderRanking() {
         if (!tid) return;
         if ((await MB.Blog.countArticlesByKind(tid, 'wrapup')) > 0) return; // schon vorhanden
         const cc = await getCommentContext();
-        const article = MB.Blog.buildWrapUpArticle(state, history, { comments: cc.comments });
+        let gallery = [];
+        try { gallery = await collectSeasonGallery(tid); } catch (e) { console.warn('Galerie:', e); }
+        const article = MB.Blog.buildWrapUpArticle(state, history, { comments: cc.comments, gallery });
         // Interviews, die es in kein Power Ranking mehr geschafft haben
         let ivNames = [];
         try {
@@ -5528,11 +5658,11 @@ function renderRanking() {
       say(`Spiele Turnier ${lt.year} nach …`);
       await new Promise(r => setTimeout(r, 30)); // UI kurz atmen lassen
       try {
-        const res = MB.Replay.run({ state: lt.state, history: lt.history, year: lt.year });
+        const res = MB.Replay.run({ state: lt.state, history: lt.history, year: lt.year, songs: await loadTestSongs() });
         const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
         if (kind === 'blog') saveTextFile(res.blog, `blog-testlauf-${lt.year}-${stamp}.txt`);
         else saveTextFile(res.announcer, `announcer-testlauf-${lt.year}-${stamp}.txt`);
-        say(`Fertig: Turnier ${lt.year}, ${res.stats.matches} Spiele, ${kind === 'blog' ? res.stats.articles + ' Blog-Beiträge' : res.stats.announcements + ' Sprechzeilen'}.`);
+        say(`Fertig: Turnier ${lt.year}, ${res.stats.matches} Spiele, ${kind === 'blog' ? res.stats.articles + ' Blog-Beiträge' + testSongsNote(await loadTestSongs()) : res.stats.announcements + ' Sprechzeilen'}.`);
       } catch (e) { console.error(e); say('Testlauf fehlgeschlagen: ' + e.message); }
     }
 
@@ -5671,7 +5801,7 @@ function renderRanking() {
         if (!lt || !lt.state) throw new Error('Kein abgeschlossenes Turnier gefunden' + (lastTournamentError ? ': ' + lastTournamentError : ''));
         st.textContent = `Spiele Turnier ${lt.year} nach …`;
         await new Promise(r => setTimeout(r, 30));
-        const res = MB.Replay.run({ state: lt.state, history: lt.history, year: lt.year });
+        const res = MB.Replay.run({ state: lt.state, history: lt.history, year: lt.year, songs: await loadTestSongs() });
         const picked = [];
         Object.keys(MB.LlmBlog.KINDS).filter(k => kinds.has(k) && k !== 'spurious').forEach(kind => {
           const list = res.articles.filter(x => x.kind === kind);
@@ -5934,7 +6064,7 @@ function renderRanking() {
       if (!MB.LlmBlog.getKey()) { say('Kein OpenRouter-Key.'); return; }
       say('Spiele das letzte Turnier nach …');
       const lt = await loadLastTournament(true); if (!lt || !lt.state) { say('Kein abgeschlossenes Turnier gefunden.'); return; }
-      const res = MB.Replay.run({ state: lt.state, history: lt.history, year: lt.year });
+      const res = MB.Replay.run({ state: lt.state, history: lt.history, year: lt.year, songs: await loadTestSongs() });
       // kompletter Durchlauf: alle Beiträge des nachgespielten Turniers in zeitlicher Reihenfolge
       const kindsOn = new Set([...document.querySelectorAll('.cmpKind:checked')].map(c => c.value));
       const pickList = res.articles.filter(a => MB.LlmBlog.KINDS[a.kind] && kindsOn.has(a.kind));
@@ -6012,7 +6142,7 @@ function renderRanking() {
               console.warn('KI-Test verworfen', a.kind, label, att);
               out = { title: a.title + ' (Baustein – KI verworfen)', body: a.body, model: 'Baustein' };
             }
-            const info = `🧪 TEST · ${mode === 'data' ? 'Prompt 2 (nur Daten)' : 'Prompt 1 (Standard)'} · Kreativität ${temp}${temp > 0.9 ? ' (kreativ)' : ' (normal)'} · Modell ${out.model || '?'}${a.kind === 'song' && !a.media_url ? ' · ohne Songdatei' : ''}${why ? ' · KI verworfen: ' + why : ''}`;
+            const info = `🧪 TEST · ${mode === 'data' ? 'Prompt 2 (nur Daten)' : 'Prompt 1 (Standard)'} · Kreativität ${temp}${temp > 0.9 ? ' (kreativ)' : ' (normal)'} · Modell ${out.model || '?'}${a.kind === 'song' && (!a.media_url || /example\.invalid/.test(a.media_url)) ? ' · ohne Songdatei' : ''}${a.data && /example\.invalid/.test(String(a.data.song || '')) ? ' · Song nur Platzhalter' : ''}${why ? ' · KI verworfen: ' + why : ''}`;
             const saved = await MB.Blog.pushArticle(tid, { _noRewrite: true, kind: a.kind, title: `Test ${label} · ${out.title || a.title}`, body: `${info}\n\n` + out.body, media_url: imgs[0] || a.media_url || null, media_type: (imgs[0] || a.media_url) ? (a.kind === 'song' && !imgs[0] ? 'audio' : 'image') : null,
               data: { ...(art.data || {}), ...(imgs.length > 1 ? { extra_media: imgs.slice(1) } : {}), llmTest: label, writer: out.model } });
             if (!saved) { fail++; say(`Speichern fehlgeschlagen: ${a.kind} (${label}) – siehe Browser-Konsole. Mache weiter …`); continue; }
@@ -6020,7 +6150,7 @@ function renderRanking() {
           } catch (e) { fail++; console.warn('KI-Test', e); say(`Fehler bei ${a.kind} (${label}): ${e.message} – mache weiter …`); }
         }
       }
-      say(`${replayInfo} — Fertig: ${done} Test-Beiträge im Blog${fail ? `, ${fail} fehlgeschlagen` : ''}. Titel beginnen mit „Test P1 ·“, „Test P2 kreativ ·“ usw., die erste Zeile nennt Prompt, Kreativität und Modell.`);
+      say(`${replayInfo}${testSongsNote(await loadTestSongs())} — Fertig: ${done} Test-Beiträge im Blog${fail ? `, ${fail} fehlgeschlagen` : ''}. Titel beginnen mit „Test P1 ·“, „Test P2 kreativ ·“ usw., die erste Zeile nennt Prompt, Kreativität und Modell.`);
     }
 
     // ---------- Turnier-Rückblick per KI ----------

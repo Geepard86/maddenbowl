@@ -832,7 +832,7 @@
   //    (Direktvergleich, Punkteschnitt) gemeinsam gewichtet; Kategorien, die
   //    gerade erst vorkamen, rutschen nach hinten (siehe factRecencyPenalty).
   //  * Ein Rekord-Satz ersetzt schwächere Serien-Infos desselben Spiels.
-  function buildResultLine({ state, history, homeName, awayName, homeScore, awayScore, stadium, stadiumPreposition, prevSeeds, matchKind, matchId, songMilestone, songGenerated, noHandoff }) {
+  function buildResultLine({ state, history, homeName, awayName, homeScore, awayScore, stadium, stadiumPreposition, prevSeeds, matchKind, matchId, songMilestone, songGenerated, songPending, noHandoff }) {
     const winnerRaw = homeScore > awayScore ? homeName : awayName;
     const loserRaw = homeScore > awayScore ? awayName : homeName;
     const winner = speechName(winnerRaw), loser = speechName(loserRaw);
@@ -905,6 +905,9 @@
     // wurde - siehe admin.html/promptSongMomentPopup(). Nur wenn tatsächlich
     // ein Song generiert wurde, sonst kein Wort darüber. Der Song selbst wird
     // separat über announceSong() angesagt/abgespielt (eigene Intro-Zeile).
+    // Song-Automatik: der Song entsteht gerade im Hintergrund und kommt in ein paar Minuten
+    // (Hinweis kommt ans Ende, nach dem Playoff-Kontext)
+    const pendingTail = (songPending && !songGenerated && SONG_PENDING_LINES[songMilestone]) ? pick(SONG_PENDING_LINES[songMilestone]) + " " : "";
     if (songGenerated) {
       if (songMilestone === "firstElimination") {
         line += "Das Internet hat bereits mit einem Song reagiert. ";
@@ -931,6 +934,7 @@
     // Übergabe nur, wenn überhaupt noch ein Spiel ansteht
     let hasNext = true;
     try { hasNext = (MB.getUpcomingMatches(state, { limit: 1 }) || []).length > 0; } catch (e) { hasNext = true; }
+    line += pendingTail;
     if (songMilestone !== "champion" && hasNext && !noHandoff) line += pickVaried("handoffOut", HANDOFF_OUT_PHRASES, 3, names);
 
     return { line: prepareText(line), usedFactTypes };
@@ -1004,6 +1008,14 @@
   // auch tatsächlich generiert wurde (sonst kein Wort darüber verlieren).
   // Der eigentliche Song wird separat über announceSong() angesagt/abgespielt
   // (eigene Intro-Zeile dort) - hier nur der kurze Teaser davor.
+  // Song-Automatik: Hinweis in der Ergebnis-Ansage, dass gleich ein Song kommt
+  const SONG_PENDING_LINES = {
+    regularSeason: ["Übrigens: MC Altima sitzt schon im Studio und verarbeitet die Gruppenphase gerade in einem Song. Den hört ihr in ein paar Minuten.", "Und im Studio läuft schon die Aufnahme: MC Altima macht aus der Gruppenphase gerade einen Track. Gleich mehr dazu."],
+    firstElimination: ["Und das Internet reagiert bereits: Ein Song dazu ist gerade in Arbeit.", "Im Studio wird dazu übrigens schon ein Abschiedssong aufgenommen. Den gibt's gleich."],
+    finals: ["Und im Studio wird gerade schon am Song zum Finale gearbeitet. Gleich mehr dazu.", "Das Finale bekommt übrigens einen eigenen Titelsong. Der ist gerade im Studio in Arbeit."],
+    champion: ["Und im Studio wird schon an der Siegerhymne gefeilt. Die gibt's gleich.", "Die Siegerhymne ist übrigens schon in Arbeit. Gleich hört ihr sie."],
+    toiletBowl: ["Und für die Toilet Bowl wird gerade ein eigener Song aufgenommen. Gleich mehr dazu."],
+  };
   const SONG_TEASER_UPCOMING = {
     regularSeason: "Das Playoff-Feld steht!",
     firstElimination: "Tja, sowas passiert wohl, wenn man nicht aufpasst.",
@@ -1474,7 +1486,7 @@
   // Eigentliche Ansage-Logik (vormals der einzige "announce"). Umbenannt zu
   // _announceNow, weil der öffentliche Einstiegspunkt jetzt announce() weiter
   // unten ist, der Aufrufe in eine Warteschlange einreiht.
-  async function _announceNow({ state, history, homeName, awayName, homeScore, awayScore, stadium, stadiumPreposition, upcoming, prevSeeds, matchKind, matchId, songMilestone, songGenerated }) {
+  async function _announceNow({ state, history, homeName, awayName, homeScore, awayScore, stadium, stadiumPreposition, upcoming, prevSeeds, matchKind, matchId, songMilestone, songGenerated, songPending }) {
     if (homeScore === null || awayScore === null || homeScore === undefined || awayScore === undefined) return;
 
     const settings = getTtsSettings();
@@ -1488,7 +1500,7 @@
     const nextMatchPre = (upcoming || [])[0] || null;
     // Wird gleich ein Song gespielt: Ergebnis jetzt, Vorschau erst NACH dem Song
     const songFirst = !!(songGenerated && songMilestone && songMilestone !== "champion" && nextMatchPre);
-    const { line: resultLine, usedFactTypes } = buildResultLine({ state, history, homeName, awayName, homeScore, awayScore, stadium, stadiumPreposition, prevSeeds, matchKind, matchId, songMilestone, songGenerated, noHandoff: songFirst });
+    const { line: resultLine, usedFactTypes } = buildResultLine({ state, history, homeName, awayName, homeScore, awayScore, stadium, stadiumPreposition, prevSeeds, matchKind, matchId, songMilestone, songGenerated, songPending, noHandoff: songFirst });
     const nextMatch = songFirst ? null : nextMatchPre;
     if (songFirst) {
       const voice = settings.provider === "elevenlabs" ? (settings.voiceIdPreview || settings.voiceIdResult) : null;
@@ -1647,12 +1659,13 @@
     return segs;
   }
 
-  async function _announceSongNow(milestone, url, { voiceId, performers, target, players, record } = {}) {
+  async function _announceSongNow(milestone, url, { voiceId, performers, target, players, record, intro: introOverride } = {}) {
     if (!url) return;
     const settings = getTtsSettings();
     const spokenVoiceId = settings.provider === "elevenlabs" ? (voiceId || settings.voiceIdResult || settings.voiceIdPreview) : null;
     const modVoiceId = settings.provider === "elevenlabs" ? (settings.voiceIdPreview || spokenVoiceId) : null;
-    const intro = pick(SONG_ANNOUNCE_INTROS[milestone] || ["Dazu gibt's jetzt extra einen Song, hört mal rein:"]);
+    // introOverride: Song kam erst später (Automatik) -> Anmoderation knüpft ans Ergebnis von vorhin an
+    const intro = introOverride ? prepareText(introOverride) : pick(SONG_ANNOUNCE_INTROS[milestone] || ["Dazu gibt's jetzt extra einen Song, hört mal rein:"]);
 
     // TV-Bühne (song-stage.js): Kommentatoren in der Booth + Musikvideo mit Rapper-Figur(en).
     // Gilt für Spieler-Songs (Performer bekannt); der Recap-Song nutzt vorerst den klassischen Ablauf.
@@ -1801,6 +1814,19 @@
       note(`[Song-Intro] ${pick(SONG_ANNOUNCE_INTROS.finals)} [Song wird hier abgespielt]`);
     }
 
+    // 9b) Song-Automatik: Song wird angekündigt und kommt erst Minuten später
+    heading("9b", "FINALE STEHT FEST (Song-Automatik: Song kommt später)");
+    {
+      const state = fakeState(["Alex", "Marco"]);
+      const r = buildResultLine({ state, history: FAKE_HISTORY_EMPTY, homeName: "Jonas", awayName: "Marco", homeScore: 17, awayScore: 27, stadium: "Altima Field", matchKind: "playoff", matchId: "uf", songMilestone: "finals", songPending: true });
+      say("commentator", r.line);
+      say("moderator", buildUpcomingLine({ state, history: FAKE_HISTORY_EMPTY, homeName: "Alex", awayName: "Marco", time: "20:00", stadium: "Altima Field", stadiumPreposition: "im", phase: "Altima Bowl", usedFactTypes: r.usedFactTypes }));
+      note("… ein paar Minuten später, wenn der Song fertig ist:");
+      note("[Song-Intro] Wir hatten es angekündigt: Seit dem 27 zu 17 von Marco gegen Jonas steht das Finale – und hier ist der Titelsong dazu: [Song wird hier abgespielt]");
+      say("moderator", "Starker Track! Zurück aufs Feld. Weiter geht's mit Alex gegen Marco.");
+      note("Falls der Song endgültig scheitert, stattdessen: Schlechte Nachricht aus dem Studio: Der Titelsong zum Finale hat es leider nicht rechtzeitig geschafft. Das Finale findet trotzdem statt.");
+    }
+
     // 10) Turniersieger steht fest + Song -----------------------------------
     heading(10, "TURNIERSIEGER STEHT FEST (mit generiertem Song)");
     {
@@ -1893,12 +1919,28 @@
   }
 
   function announceSong(milestone, url, opts) {
-    return _enqueue(async () => { try { await _announceSongNow(milestone, url, opts); } finally { await _speakPendingPreview(); } });
+    return _enqueue(async () => {
+      try { await _announceSongNow(milestone, url, opts); }
+      finally {
+        // opts.after: Rückführung nach einem später eingetroffenen Song (ersetzt die zurückgehaltene Vorschau)
+        if (opts && opts.after && !_pendingPreview) { try { await speakSequence([_modSeg(opts.after)]); } catch (e) { console.warn("Rückführung nach dem Song:", e); } }
+        await _speakPendingPreview();
+      }
+    });
+  }
+  // Einzelne Moderator-Zeile in der Ansage-Warteschlange (z.B. "Song hat es nicht geschafft")
+  function _modSeg(text) {
+    const t = getTtsSettings();
+    return { text: prepareText(text), voiceId: t.provider === "elevenlabs" ? (t.voiceIdPreview || t.voiceIdResult) : null, role: "moderator" };
+  }
+  function announceLine(text) {
+    if (!text) return Promise.resolve();
+    return _enqueue(() => speakSequence([_modSeg(text)]));
   }
 
   global.MB = global.MB || {};
   global.MB.Announcer = {
-    announce, announceSong, announceTournamentStart, buildResultLine, buildUpcomingLine,
+    announce, announceSong, announceLine, announceTournamentStart, buildResultLine, buildUpcomingLine,
     sanitizeForSpeech, prepareText, tidyText, lintText, resetVariety, teamFullName,
     getTtsSettings, setTtsSettings, fetchElevenLabsVoices, speakElevenLabs, speakSmart,
     speakSequence, fetchElevenLabsAudioUrl, playAudioUrl, speechName, speechNames,

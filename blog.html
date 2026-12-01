@@ -25,6 +25,18 @@
   .v2-article-table th { text-align:left; color:var(--v2-silver); font-weight:700; padding:3px 6px; border-bottom:1px solid var(--v2-border); }
   .v2-article-table td { padding:3px 6px; border-bottom:1px solid rgba(255,255,255,.06); }
   .v2-article-table tr:nth-child(2) td { color:var(--v2-gold); font-weight:700; }
+  .v2-po-table tr:nth-child(2) td { color:inherit; font-weight:400; }
+  .v2-po-table td.reason { color:var(--v2-silver); font-size:.9em; }
+  .v2-draft-table td.reason { color:var(--v2-silver); font-size:.92em; }
+  .v2-draft-table tr.ins td { color:#7dd3fc; font-style:italic; font-weight:400; border-bottom:1px dashed rgba(125,211,252,.35); }
+  .v2-draft-table tr:nth-child(2) td { color:inherit; font-weight:400; }
+  .v2-draft-table tr.first td { color:var(--v2-gold); font-weight:700; }
+  .v2-gallery { display:flex; gap:10px; overflow-x:auto; scroll-snap-type:x mandatory; padding:4px 2px 10px; margin:6px 0 10px; -webkit-overflow-scrolling:touch; }
+  .v2-gallery .gi { flex:0 0 78%; max-width:320px; scroll-snap-align:start; background:#0006; border:1px solid var(--v2-border); border-radius:10px; padding:8px; box-sizing:border-box; }
+  .v2-gallery .gi img { width:100%; height:180px; object-fit:contain; border-radius:6px; background:#0008; cursor:zoom-in; display:block; }
+  .v2-gallery .gi .song { height:180px; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:10px; font-size:2.4em; }
+  .v2-gallery .gi .song audio { width:100%; }
+  .v2-gallery .gi .cap { font-size:.78em; color:var(--v2-silver); margin-top:6px; line-height:1.3; }
   .unread-dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#ff3b3b; box-shadow:0 0 6px rgba(255,59,59,.7); margin-right:7px; vertical-align:middle; }
   .v2-article-head { display:flex; gap:12px; align-items:center; margin-bottom:8px; }
   .v2-article-headtext { min-width:0; flex:1; }
@@ -182,7 +194,7 @@
   const SHARE_BASE_URL = "https://altima-bowl.geepard86.workers.dev";
 
   function excerpt(text, n) {
-    const clean = (text || '').replace(/\[\[(bild:\d+|tabelle)\]\]/g, ' ').replace(/<[^>]*>/g, ' ').replace(/</g, '‹').replace(/\s+/g, ' ').trim();
+    const clean = (text || '').replace(/\[\[(bild:\d+|tabelle|draft|galerie|playoffs)\]\]/g, ' ').replace(/<[^>]*>/g, ' ').replace(/</g, '‹').replace(/\s+/g, ' ').trim();
     return clean.length > n ? clean.slice(0, n).trim() + '…' : clean;
   }
   function formatDate(dateStr) {
@@ -301,9 +313,66 @@
       `<tr><td>${r.rank}</td><td>${r.name}</td><td>${r.w}-${r.l}</td><td>${r.diff > 0 ? '+' : ''}${r.diff}</td></tr>`).join('')}</table>`;
   }
 
+  // Draft-Reihenfolge fürs nächste Jahr (Turnierrückblick) am Platzhalter [[draft]]
+  function draftTableHtml(dr) {
+    if (!dr || !Array.isArray(dr.order) || !dr.order.length) return '';
+    const ins = (t) => `<tr class="ins"><td>➕</td><td colspan="2">${t}</td></tr>`;
+    const rows = [];
+    dr.order.forEach((e, i) => {
+      rows.push(`<tr class="${i === 0 ? 'first' : ''}"><td>${e.pick}</td><td>${e.name}</td><td class="reason">${e.reason || ''}</td></tr>`);
+      if (i === 0) rows.push(ins('Neue Spieler (Rookies, ausgelost)'), ins('Comebacks mit nur einer früheren Teilnahme'));
+    });
+    rows.push(ins('Rückkehrer mit mehreren Teilnahmen (nach Ewiger Tabelle)'));
+    return `<table class="v2-article-table v2-draft-table"><tr><th>Pick</th><th>Spieler</th><th>Begründung</th></tr>${rows.join('')}</table>`;
+  }
+  // Ausschnitt aus dem Playoff Picture (Power Ranking in den Playoffs) am Platzhalter [[playoffs]]
+  function playoffPictureHtml(rows) {
+    if (!Array.isArray(rows) || !rows.length) return '';
+    const nm = (n, win) => win ? `<b style="color:var(--v2-gold)">${n}</b>` : n;
+    return `<table class="v2-article-table v2-po-table"><tr><th>Runde</th><th>Paarung</th><th>Ergebnis</th></tr>${rows.map(r => {
+      const done = r.s1 != null && r.s2 != null;
+      return `<tr><td class="reason">${r.phase || ''}</td><td>${nm(r.a, done && r.s1 > r.s2)} – ${nm(r.b, done && r.s2 > r.s1)}</td><td>${done ? r.s1 + ':' + r.s2 : 'steht an'}</td></tr>`;
+    }).join('')}</table>`;
+  }
+  // Galerie (Memes, Korrelationen, Songs der Saison) am Platzhalter [[galerie]]
+  function galleryHtml(items) {
+    if (!Array.isArray(items) || !items.length) return '';
+    return `<div class="v2-gallery">${items.map(g => g.type === 'audio'
+      ? `<div class="gi"><div class="song">🎵<audio controls preload="none" src="${g.url}"></audio></div><div class="cap">${g.label || 'Song'}</div></div>`
+      : `<div class="gi"><img src="${g.url}" alt="" loading="lazy" onclick="openLightbox('${g.url}')"><div class="cap">${g.label || ''}</div></div>`).join('')}</div>`;
+  }
+
+  // Bild im eingeklappten Beitrag: nie dasselbe wie bei den Beiträgen direkt davor
+  // (z.B. Meme-Beitrag und danach Power Ranking mit demselben Meme). Chronologisch
+  // durchgehen: der ältere Beitrag behält sein Bild, der neuere weicht aus –
+  // auf ein anderes Bild (Korrelation, weiteres Meme), sonst auf die Tabelle, sonst ohne Bild.
+  const previewOf = new Map();
+  function imagesOf(a) {
+    const u = [];
+    if (a.media_type === 'image' && a.media_url) u.push(a.media_url);
+    if (a.data && Array.isArray(a.data.extra_media)) a.data.extra_media.forEach(x => { if (x && !u.includes(x)) u.push(x); });
+    return u;
+  }
+  function computePreviews(list) {
+    previewOf.clear();
+    const recent = [];
+    [...list].reverse().forEach(a => {
+      const imgs = imagesOf(a), cover = a.data && a.data.cover;
+      const cands = (cover && cover !== 'category' && imgs.includes(cover)) ? [cover, ...imgs.filter(u => u !== cover)] : imgs;
+      const pick = cands.find(u => !recent.includes(u)) || null;
+      const d = a.data || {};
+      const pv = pick ? { img: pick } : !imgs.length ? null
+        : (Array.isArray(d.playoff) && d.playoff.length) ? { playoff: true }
+        : (Array.isArray(d.standings) && d.standings.length) ? { table: true } : { none: true };
+      previewOf.set(String(a.id), pv);
+      if (pick) { recent.push(pick); if (recent.length > 4) recent.shift(); }
+    });
+  }
+
   function renderArticle(a) {
     const meta = catMeta(a.kind, a);
-    const audio = (a.media_type === 'audio' && a.media_url) ? `<audio controls src="${a.media_url}"></audio><div style="margin-top:4px;"><a href="${a.media_url}" download target="_blank" rel="noopener" style="font-size:.82em; color:var(--v2-gold);">⬇ Song herunterladen</a></div>` : '';
+    const songUrl = (a.media_type === 'audio' && a.media_url) || (a.data && a.data.song) || '';
+    const audio = songUrl ? `<audio controls src="${songUrl}"></audio><div style="margin-top:4px;"><a href="${songUrl}" download target="_blank" rel="noopener" style="font-size:.82em; color:var(--v2-gold);">⬇ Song herunterladen</a></div>` : '';
     const imageUrls = [];
     if (a.media_type === 'image' && a.media_url) imageUrls.push(a.media_url);
     // Weitere Bilder (z.B. Memes + Spurious-Correlation-Chart im Power Ranking)
@@ -316,23 +385,32 @@
         <button onclick="removeArticle('${a.id}')">🗑️ Löschen</button>
       </div>` : '';
     const fullBody = (a.body || '');
-    const isLong = fullBody.replace(/\[\[(bild:\d+|tabelle)\]\]/g, '').replace(/\s+/g, ' ').trim().length > 140;
+    const isLong = fullBody.replace(/\[\[(bild:\d+|tabelle|draft|galerie|playoffs)\]\]/g, '').replace(/\s+/g, ' ').trim().length > 140;
     const isExpanded = expandedIds.has(String(a.id));
     // Bilder (Memes, Korrelations-Charts) stehen dort, wo der Text sie per [[bild:N]]
     // erwähnt; nicht platzierte Bilder als Fallback ganz unten. Eingeklappt: Auszug + erstes Bild.
     let bodyHtml;
     if (isExpanded || !isLong) {
       const used = new Set();
-      const parts = fullBody.split(/(\[\[bild:\d+\]\]|\[\[tabelle\]\])/);
+      const parts = fullBody.split(/(\[\[bild:\d+\]\]|\[\[(?:tabelle|draft|galerie|playoffs)\]\])/);
       bodyHtml = parts.map(part => {
         if (part === '[[tabelle]]') return standingsTableHtml(a.data && a.data.standings);
+        if (part === '[[draft]]') return draftTableHtml(a.data && a.data.draft);
+        if (part === '[[playoffs]]') return playoffPictureHtml(a.data && a.data.playoff);
+        if (part === '[[galerie]]') return galleryHtml(a.data && a.data.gallery);
         const m = part.match(/^\[\[bild:(\d+)\]\]$/);
         if (m) { const i = Number(m[1]); if (!imageUrls[i] || used.has(i)) return ''; used.add(i); return imgTag(imageUrls[i]); }
         const t = part.replace(/^\s*\n+|\n+\s*$/g, '');
         return t.trim() ? `<div class="v2-article-full">${t}</div>` : '';
       }).join('') + imageUrls.filter((_, i) => !used.has(i)).map(imgTag).join('');
     } else {
-      bodyHtml = `<div class="v2-article-excerpt">${excerpt(fullBody, 140)}</div>` + (imageUrls[0] ? imgTag(imageUrls[0]) : '');
+      const pv = previewOf.get(String(a.id));
+      const prevHtml = !pv ? (imageUrls[0] ? imgTag(imageUrls[0]) : '')
+        : pv.img ? imgTag(pv.img)
+        : pv.playoff ? playoffPictureHtml(a.data.playoff)
+        : pv.table ? standingsTableHtml(a.data.standings.slice(0, 5))
+        : '';
+      bodyHtml = `<div class="v2-article-excerpt">${excerpt(fullBody, 140)}</div>` + prevHtml;
     }
     const toggleBtn = isLong
       ? `<button class="v2-article-toggle" onclick="toggleArticle('${a.id}')">${isExpanded ? 'Weniger anzeigen ▴' : 'Mehr anzeigen ▾'}</button>`
@@ -428,6 +506,7 @@
   function renderList() {
     const filtered = articles.filter(a => activeTab === 'rueckblick' ? a.kind === 'retrospective' : a.kind !== 'retrospective');
     const list = document.getElementById('mbArticleList');
+    computePreviews(filtered);
     list.innerHTML = filtered.length ? filtered.map(renderArticle).join('') : `<div class="v2-empty">Noch keine Beiträge in dieser Kategorie.</div>`;
     watchShortUnread(filtered);
   }
