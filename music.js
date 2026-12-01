@@ -57,11 +57,11 @@
   // und eine Stil-Vorauswahl, die zum Anlass passt. Der Modus entscheidet,
   // wie die Fakten unten in ein Songkonzept übersetzt werden.
   const MILESTONE_META = {
-    regularSeason: { label: "Regular Season beendet", mode: "recap", defaultStyleId: "conscious" },
-    firstElimination: { label: "Erstes Ausscheiden", mode: "victor", defaultStyleId: "drill" },
-    toiletBowl: { label: "Toilet Bowl entschieden", mode: "self", defaultStyleId: "drill" },
-    finals: { label: "Finals stehen fest", mode: "hype", defaultStyleId: "trap" },
-    champion: { label: "Turniersieger steht fest", mode: "brag", defaultStyleId: "rage" },
+    regularSeason: { label: "Regular Season beendet", mode: "recap", defaultStyleId: "conscious", defaultSeconds: 70 },
+    firstElimination: { label: "Erstes Ausscheiden", mode: "victor", defaultStyleId: "drill", defaultSeconds: 60 },
+    toiletBowl: { label: "Toilet Bowl entschieden", mode: "self", defaultStyleId: "drill", defaultSeconds: 60 },
+    finals: { label: "Finals stehen fest", mode: "hype", defaultStyleId: "trap", defaultSeconds: 60 },
+    champion: { label: "Turniersieger steht fest", mode: "brag", defaultStyleId: "rage", defaultSeconds: 60 },
   };
   const MILESTONE_ORDER = ["regularSeason", "firstElimination", "toiletBowl", "finals", "champion"];
 
@@ -166,9 +166,33 @@
     );
     return ranked
       .map((p) => lang === "de"
-        ? `#${seedByName.get(p.name) || "?"} ${p.name} (${p.team}) mit einer Bilanz von ${p.wins || 0}-${(p.played || 0) - (p.wins || 0)}`
-        : `#${seedByName.get(p.name) || "?"} ${p.name} (${p.team}) with a record of ${p.wins || 0}-${(p.played || 0) - (p.wins || 0)}`)
+        ? `#${seedByName.get(p.name) || "?"} ${p.name} (${teamLabel(p.team)}) mit einer Bilanz von ${p.wins || 0}-${(p.played || 0) - (p.wins || 0)}`
+        : `#${seedByName.get(p.name) || "?"} ${p.name} (${teamLabel(p.team)}) with a record of ${p.wins || 0}-${(p.played || 0) - (p.wins || 0)}`)
       .join("; ");
+  }
+
+  // Teamkürzel (z.B. HOU) als vollen Namen ("Houston Texans") – klingt gesungen deutlich besser
+  function teamLabel(t) {
+    if (!t) return "";
+    try {
+      const full = global.MB && global.MB.Announcer && global.MB.Announcer.teamFullName ? global.MB.Announcer.teamFullName(t) : "";
+      if (full) return full;
+      const hit = ((global.MB && global.MB.nflTeams) || []).find((x) => x.id === t);
+      if (hit) return hit.n;
+    } catch (e) { /* Kürzel bleibt */ }
+    return t;
+  }
+  // Mehr Vorgeschichte für das Finale: Bilanz, Titel, direkte Duelle
+  function finalsHistoryDE(state, history, a, b) {
+    const out = [];
+    [a, b].forEach((p) => { const t = describePlayerFactsDE(playerTournamentFacts(state, history, p)); if (t) out.push(t); });
+    try { (MB.pickFlavourFactsTyped ? MB.pickFlavourFactsTyped(history, state, a.name, b.name).slice(0, 4).map((x) => x.text) : MB.pickFlavourFacts(history, state, a.name, b.name)).forEach((x) => out.push(x)); } catch (e) { /* ohne */ }
+    return out.join(" ");
+  }
+  function finalsHistoryEN(state, history, a, b) {
+    const out = [];
+    [a, b].forEach((p) => { const t = describePlayerFactsEN(playerTournamentFacts(state, history, p)); if (t) out.push(t); });
+    return out.join(" ");
   }
 
   function buildFacts(milestone, state, history, languageId) {
@@ -199,15 +223,15 @@
       const winner = MB.winnerOf(eliminatedMatch);
       if (lang === "de") {
         let facts = `In einem Fantasy-Football-Turnier namens Altima Bowl ist gerade der allererste Spieler aus den Playoffs ausgeschieden. `;
-        if (loser) facts += `${loser.name}, mit den ${loser.team}, ist als Erster raus, `;
-        if (winner) facts += `ausgeschieden gegen ${winner.name} (${winner.team}) mit einem Ergebnis von ${eliminatedMatch.s1}:${eliminatedMatch.s2}. `;
+        if (loser) facts += `${loser.name}, mit den ${teamLabel(loser.team)}, ist als Erster raus, `;
+        if (winner) facts += `ausgeschieden gegen ${winner.name} (${teamLabel(winner.team)}) mit einem Ergebnis von ${eliminatedMatch.s1}:${eliminatedMatch.s2}. `;
         facts += `Der Titeltraum endet hier, während alle anderen eine weitere Runde überleben. `;
         facts += `Hintergrund zu den Beteiligten — ${describePlayerFactsDE(playerTournamentFacts(state, history, loser))} ${describePlayerFactsDE(playerTournamentFacts(state, history, winner))}`;
         return facts.trim();
       }
       let facts = `In a fantasy football tournament called the Altima Bowl, the very first player has just been eliminated from the playoffs. `;
-      if (loser) facts += `${loser.name}, playing as the ${loser.team}, is the first one out, `;
-      if (winner) facts += `eliminated by ${winner.name} (${winner.team}) with a score of ${eliminatedMatch.s1}-${eliminatedMatch.s2}. `;
+      if (loser) facts += `${loser.name}, playing as the ${teamLabel(loser.team)}, is the first one out, `;
+      if (winner) facts += `eliminated by ${winner.name} (${teamLabel(winner.team)}) with a score of ${eliminatedMatch.s1}-${eliminatedMatch.s2}. `;
       facts += `Their championship run ends here, while everyone else survives another round. `;
       facts += `Background on the two players — ${describePlayerFactsEN(playerTournamentFacts(state, history, loser))} ${describePlayerFactsEN(playerTournamentFacts(state, history, winner))}`;
       return facts.trim();
@@ -220,7 +244,7 @@
       if (lang === "de") {
         let facts = `In einem Fantasy-Football-Turnier namens Altima Bowl sind gerade die zwei schwächsten Spieler des ganzen Turniers in der "Toilet Bowl" aufeinandergetroffen — einem Spiel, das niemand gewinnen will. `;
         if (winner && loser && tb) {
-          facts += `${winner.name} (${winner.team}) hat gegen ${loser.name} (${loser.team}) ${tb.s1}:${tb.s2} im Spiel selbst gewonnen, ` +
+          facts += `${winner.name} (${teamLabel(winner.team)}) hat gegen ${loser.name} (${teamLabel(loser.team)}) ${tb.s1}:${tb.s2} im Spiel selbst gewonnen, ` +
             `aber nach den Turnierregeln heißt das, dass ${winner.name} in der Endtabelle ganz unten landet, ` +
             `während ${loser.name} durch die Niederlage in der Tabelle wieder nach oben klettert. `;
         }
@@ -231,7 +255,7 @@
       }
       let facts = `In a fantasy football tournament called the Altima Bowl, the two worst-performing players of the whole tournament just faced off in the "Toilet Bowl" — a game nobody wants to win. `;
       if (winner && loser && tb) {
-        facts += `${winner.name} (${winner.team}) beat ${loser.name} (${loser.team}) ${tb.s1}-${tb.s2} in the game itself, ` +
+        facts += `${winner.name} (${teamLabel(winner.team)}) beat ${loser.name} (${teamLabel(loser.team)}) ${tb.s1}-${tb.s2} in the game itself, ` +
           `but by the tournament's rules that means ${winner.name} is the one who ends up dead last in the final standings, ` +
           `while ${loser.name} actually climbs back up the table for losing. `;
       }
@@ -252,11 +276,9 @@
       if (lang === "de") {
         let facts = `Das große Finale eines Fantasy-Football-Turniers namens Altima Bowl, "der Altima Bowl", steht fest. `;
         if (p1 && p2) {
-          facts += `${p1.name} (${p1.team}) trifft auf ${p2.name} (${p2.team}) um die Meisterschaft. `;
-          try {
-            const flavour = MB.pickFlavourFacts(history, state, p1.name, p2.name);
-            if (flavour && flavour.length) facts += flavour[0] + " ";
-          } catch (e) {}
+          facts += `${p1.name} (${teamLabel(p1.team)}) trifft auf ${p2.name} (${teamLabel(p2.team)}) um die Meisterschaft. `;
+          const hist = finalsHistoryDE(state, history, p1, p2);
+          if (hist) facts += `Die Vorgeschichte der beiden — ${hist} `;
         }
         if (tbLoserRankWinner) {
           facts += `Nebenbei: Die "Toilet Bowl" ist bereits entschieden - ${tbLoserRankWinner.name} hat sie "gewonnen" und landet damit ganz unten in der Tabelle. Ein kleiner Seitenhieb im Song darf ruhig sein: nächstes Jahr wird's für ${tbLoserRankWinner.name} wahrscheinlich auch nicht besser.`;
@@ -265,10 +287,12 @@
       }
       let facts = `The grand final of a fantasy football tournament called the Altima Bowl, "The Altima Bowl", is set. `;
       if (p1 && p2) {
-        facts += `${p1.name} (${p1.team}) faces off against ${p2.name} (${p2.team}) for the championship. `;
+        facts += `${p1.name} (${teamLabel(p1.team)}) faces off against ${p2.name} (${teamLabel(p2.team)}) for the championship. `;
+        const hist = finalsHistoryEN(state, history, p1, p2);
+        if (hist) facts += `Their backstory — ${hist} `;
         try {
           const flavour = MB.pickFlavourFacts(history, state, p1.name, p2.name);
-          if (flavour && flavour.length) facts += flavour[0] + " ";
+          if (flavour && flavour.length) facts += flavour.join(" ") + " ";
         } catch (e) {}
       }
       if (tbLoserRankWinner) {
@@ -283,7 +307,7 @@
       if (lang === "de") {
         let facts = `Ein Fantasy-Football-Turnier namens Altima Bowl hat seinen Champion gekrönt. `;
         if (champion && runnerUp && gf) {
-          facts += `${champion.name}, mit den ${champion.team}, hat das Finale gegen ${runnerUp.name} (${runnerUp.team}) mit einem Endstand von ${Math.max(gf.s1, gf.s2)}:${Math.min(gf.s1, gf.s2)} gewonnen. `;
+          facts += `${champion.name}, mit den ${teamLabel(champion.team)}, hat das Finale gegen ${runnerUp.name} (${teamLabel(runnerUp.team)}) mit einem Endstand von ${Math.max(gf.s1, gf.s2)}:${Math.min(gf.s1, gf.s2)} gewonnen. `;
           facts += `${champion.name} ist der neue Altima-Bowl-Champion, der beste Spieler des gesamten Turniers. `;
           const cf = playerTournamentFacts(state, history, champion);
           facts += `Sein Weg zum Titel — ${describePlayerFactsDE(cf)} `;
@@ -295,7 +319,7 @@
       }
       let facts = `A fantasy football tournament called the Altima Bowl has crowned its champion. `;
       if (champion && runnerUp && gf) {
-        facts += `${champion.name}, playing as the ${champion.team}, won the championship game against ${runnerUp.name} (${runnerUp.team}) with a final score of ${Math.max(gf.s1, gf.s2)}-${Math.min(gf.s1, gf.s2)}. `;
+        facts += `${champion.name}, playing as the ${teamLabel(champion.team)}, won the championship game against ${runnerUp.name} (${teamLabel(runnerUp.team)}) with a final score of ${Math.max(gf.s1, gf.s2)}-${Math.min(gf.s1, gf.s2)}. `;
         facts += `${champion.name} is the new Altima Bowl champion, the best player of the whole tournament. `;
         const cf = playerTournamentFacts(state, history, champion);
         facts += `Their road to the title — ${describePlayerFactsEN(cf)} `;
@@ -332,22 +356,18 @@
       `Write this from the FIRST-PERSON perspective of the player who just knocked out the very first player ` +
       `of the playoffs (the winner named in the facts) — cocky, confident and playful. They talk directly about ` +
       `the player they eliminated (also named in the facts): how the game went, the scoreline, how they sent ` +
-      `them home early, "taking out the trash", waving goodbye as they pack their things — while staying ` +
-      `good-natured and clearly all in good sport rather than genuinely mean. They are only getting started ` +
-      `and set their sights on the title. You decide the exact structure, hook, and ad-libs.`,
+      `them home early. You decide the exact structure, hook, and ad-libs.`,
     self: () =>
       `Write this from the FIRST-PERSON perspective of the player who "won" the Toilet Bowl and therefore ` +
       `ends up dead last (named in the facts) — self-deprecating, funny and self-ironic about finishing last ` +
       `and holding the most embarrassing trophy of the tournament. But turn it around with swagger: by winning ` +
       `it, this player has locked up the FIRST PICK in next year's draft, vows to come back and attack big, ` +
-      `and withdraws into training camp until then (early mornings, sprints, gym, film study, grinding in ` +
-      `silence). Good-natured and clearly all in good sport. You decide the exact structure, hook, and ad-libs.`,
+      `and withdraws into training camp until then. You decide the exact structure, hook, and ad-libs.`,
     recap: () =>
       `This is a RECAP track, not a hype anthem: rap through the story of the tournament so far ` +
-      `like a hype-man sports commentator putting the whole season into rhyme. Walk through the ` +
-      `standings table and the biggest storylines in order, clearly enough that a listener could ` +
-      `follow what happened just from the lyrics — but keep it catchy and rhythmic, not a spoken ` +
-      `list. You decide the exact structure, hook, and ad-libs.`,
+      `like a hype-man sports commentator putting the whole season into rhyme. Focus on the top seeds, ` +
+      `the last place and the biggest storyline — don't tick off every single player. Keep it catchy ` +
+      `and rhythmic, not a spoken list. You decide the exact structure, hook, and ad-libs.`,
   };
 
   // Deutsche Entsprechung — wird nur verwendet, wenn Sprache=Deutsch gewählt
@@ -375,25 +395,32 @@
       `Schreib das Ganze aus der ICH-Perspektive des Spielers, der gerade den allerersten Spieler der Playoffs ` +
       `rausgeworfen hat (der Sieger aus den Fakten) — selbstbewusst, großspurig und verspielt. Er redet direkt ` +
       `über den Spieler, den er ausgeschaltet hat (steht ebenfalls in den Fakten): wie das Spiel lief, der ` +
-      `Spielstand, wie er ihn früh nach Hause geschickt hat, "den Müll rausbringen", Tschüss winken, während ` +
-      `der seine Sachen packt — dabei gutmütig und klar als Spaß erkennbar, nicht wirklich gemein. Er fängt ` +
-      `gerade erst an und hat den Titel im Visier. Struktur, Hook und Ad-Libs darfst du frei gestalten.`,
+      `Spielstand, wie er ihn früh nach Hause geschickt hat. Struktur, Hook und Ad-Libs darfst du frei gestalten.`,
     self: () =>
       `Schreib das Ganze aus der ICH-Perspektive des Spielers, der die Toilet Bowl "gewonnen" hat und damit ` +
       `ganz unten landet (steht in den Fakten) — selbstironisch und witzig über den letzten Platz und die ` +
       `peinlichste Trophäe des Turniers. Dreh es aber mit Selbstbewusstsein um: Durch den Sieg hat er sich den ` +
       `ALLERERSTEN PICK im Draft des nächsten Jahres gesichert, kündigt an, groß anzugreifen, und zieht sich bis ` +
-      `dahin ins Trainingslager zurück (früh aufstehen, Sprints, Gym, Videostudium, still schuften). Gutmütig ` +
-      `und klar als Spaß erkennbar. Struktur, Hook und Ad-Libs darfst du frei gestalten.`,
+      `dahin ins Trainingslager zurück. Struktur, Hook und Ad-Libs darfst du frei gestalten.`,
     recap: () =>
       `Das hier ist ein RECAP-Track, keine Hype-Hymne: rapp die bisherige Turniergeschichte wie ein ` +
-      `Hype-Man-Sportkommentator, der die ganze Saison in Reime packt. Geh die Tabelle und die ` +
-      `größten Storylines der Reihe nach durch, klar genug, dass man dem Verlauf allein über den ` +
-      `Text folgen kann — aber halt es catchy und rhythmisch, keine gesprochene Liste. Struktur, ` +
+      `Hype-Man-Sportkommentator, der die ganze Saison in Reime packt. Konzentrier dich auf die ` +
+      `Top-Seeds, das Schlusslicht und die größte Storyline – nicht jeden Spieler einzeln abhaken. ` +
+      `Halt es catchy und rhythmisch, keine gesprochene Liste. Struktur, ` +
       `Hook und Ad-Libs darfst du frei gestalten.`,
   };
 
-  function buildMusicPrompt(milestone, state, history, styleId, languageId, factsOverride) {
+  // Textmenge passend zur Songlänge: zu viel Text wird beim Singen sonst verschluckt
+  function lengthDirective(seconds, isGerman) {
+    const sec = Math.max(20, Math.min(180, Number(seconds) || 60));
+    const words = Math.round(sec * (isGerman ? 1.3 : 1.5));
+    const verse = sec <= 45 ? 6 : sec <= 75 ? 8 : 12;
+    return isGerman
+      ? `WICHTIG zur Länge: Der Song dauert nur ca. ${sec} Sekunden. Schreib wenig Text, damit alles vollständig und deutlich gesungen werden kann: insgesamt höchstens etwa ${words} Wörter – zum Beispiel eine Strophe mit ${verse} kurzen Zeilen und eine kurze Hook mit 4 Zeilen, die wiederholt werden darf. Lieber weniger Text und klar verständlich als alles hineinpacken; nicht jeder Fakt muss vorkommen.`
+      : `IMPORTANT on length: the song is only about ${sec} seconds long. Keep the lyrics short so everything can be sung completely and clearly: at most about ${words} words in total – e.g. one verse of ${verse} short lines and a short 4-line hook that may repeat. Less text sung clearly beats cramming everything in; not every fact has to appear.`;
+  }
+
+  function buildMusicPrompt(milestone, state, history, styleId, languageId, factsOverride, seconds) {
     const style = pickStyle(styleId, milestone);
     const language = pickLanguage(languageId);
     let facts = (factsOverride != null && String(factsOverride).trim() !== "")
@@ -410,11 +437,12 @@
     const isGerman = language.id === "de";
     const directives = isGerman ? MODE_DIRECTIVES_DE : MODE_DIRECTIVES;
     const directive = (directives[mode] || directives.hype)();
+    const secs = seconds || (MILESTONE_META[milestone] && MILESTONE_META[milestone].defaultSeconds) || 60;
     const prompt = isGerman
       ? `${style.tag}. Schreibe und performe einen deutschsprachigen Hip-Hop-Track über diese ` +
-        `echte Geschichte aus einem Fantasy-Football-Turnier: ${facts} ${directive}`
+        `echte Geschichte aus einem Fantasy-Football-Turnier: ${facts} ${directive} ${lengthDirective(secs, true)}`
       : `${style.tag}. Write and perform a ${language.name}-language hip-hop track about this real ` +
-        `story from a fantasy football tournament: ${facts} ${directive}`;
+        `story from a fantasy football tournament: ${facts} ${directive} ${lengthDirective(secs, false)}`;
     return { prompt, styleLabel: style.label, languageLabel: language.label, facts, mode };
   }
 
@@ -646,7 +674,7 @@
       languageLabel = language.label;
       facts = factsOverride || "";
     } else {
-      ({ prompt, styleLabel, languageLabel, facts } = buildMusicPrompt(milestone, state, history, styleId, languageId, factsOverride));
+      ({ prompt, styleLabel, languageLabel, facts } = buildMusicPrompt(milestone, state, history, styleId, languageId, factsOverride, lengthMs ? lengthMs / 1000 : null));
     }
 
     if (testMode) {
@@ -747,7 +775,7 @@
       styleLabel = style.label; languageLabel = language.label; facts = factsOverride || "";
     } else {
       const effectiveFacts = (factsOverride != null && String(factsOverride).trim() !== "") ? factsOverride : getTestFacts(milestone, languageId);
-      ({ prompt, styleLabel, languageLabel, facts } = buildMusicPrompt(milestone, null, null, styleId, languageId, effectiveFacts));
+      ({ prompt, styleLabel, languageLabel, facts } = buildMusicPrompt(milestone, null, null, styleId, languageId, effectiveFacts, lengthMs ? lengthMs / 1000 : null));
     }
     if (!apiKey) throw new Error("Kein ElevenLabs-API-Key konfiguriert.");
     const blob = await generateSong({ apiKey, prompt, lengthMs, modelId });
