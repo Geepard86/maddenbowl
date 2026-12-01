@@ -3731,7 +3731,7 @@ function renderRanking() {
     // record=true nimmt alles auf und lädt es herunter (Browser fragt einmal nach dem Tab; "Tab-Audio teilen" anhaken).
     // Test-Besetzung: bevorzugt aus dem letzten abgeschlossenen Turnier der Datenbank, sonst Platzhalter
     function getTestStageData(milestone) {
-      const lt = lastTournamentCache;
+      const lt = (typeof songTestSource === 'function' ? songTestSource() : null) || lastTournamentCache;
       if (lt && lt.state) {
         try {
           const info = getSongStageInfo(milestone, lt.state);
@@ -4234,8 +4234,20 @@ function renderRanking() {
       return lastTournamentLoading;
     }
     // Fakten für den Song-Test: aus dem letzten Turnier gebaut, sonst die erfundenen Platzhalter
+    // Song-Test: wählbare Saison (Standard: letztes abgeschlossenes Turnier)
+    let songTestSeasons = null, songTestSeasonId = '', songTestSeason = null, songTestSeasonLoading = false;
+    function songTestSource() { return songTestSeason || lastTournamentCache; }
+    async function switchSongTestSeason(id) {
+      songTestSeasonId = id || '';
+      songTestSeasonLoading = true; renderSongTestPanel();
+      try { songTestSeason = id ? await MB.fetchCompletedTournament(id) : null; }
+      catch (e) { songTestSeason = null; alert('Saison konnte nicht geladen werden: ' + (e.message || e)); }
+      songTestSeasonLoading = false;
+      Object.keys(songTestFactsDraft).forEach(k => { songTestFactsDraft[k] = null; });
+      renderSongTestPanel();
+    }
     function songTestDefaultFacts(key, lang) {
-      const lt = lastTournamentCache;
+      const lt = songTestSource();
       if (lt && lt.state) {
         try {
           const f = MB.Music.buildFacts(key, lt.state, lt.history, lang);
@@ -4264,18 +4276,33 @@ function renderRanking() {
         loadLastTournament().then(() => renderSongTestPanel());
         return;
       }
+      if (songTestSeasons === null) {
+        songTestSeasons = [];
+        MB.listCompletedTournaments().then((l) => { songTestSeasons = l || []; renderSongTestPanel(); }).catch(() => { songTestSeasons = []; });
+      }
       const key = songTestSelected;
       if (songTestFactsDraft[key] == null) songTestFactsDraft[key] = songTestDefaultFacts(key, songTestLangSelected);
       const meta = MB.Music.MILESTONE_META[key];
+      const src = songTestSource();
+      const seasonSel = (songTestSeasons || []).length ? `
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; font-size:.88em;">
+          Daten aus Saison:
+          <select id="songTestSeason" style="width:auto;" onchange="switchSongTestSeason(this.value)" ${songTestSeasonLoading ? 'disabled' : ''}>
+            <option value="" ${!songTestSeasonId ? 'selected' : ''}>Letztes Turnier${lastTournamentCache && lastTournamentCache.year ? ' (' + lastTournamentCache.year + ')' : ''}</option>
+            ${songTestSeasons.map(t => `<option value="${t.id}" ${String(t.id) === String(songTestSeasonId) ? 'selected' : ''}>${t.year || '?'}</option>`).join('')}
+          </select>
+          ${songTestSeasonLoading ? '<span class="hint">lade …</span>' : ''}
+        </div>` : '';
 
       el.innerHTML = `
         <div class="hint" style="font-size:0.78em; opacity:0.65; margin-bottom:10px;">
-          Zum Ausprobieren, egal wie weit das echte Turnier schon ist — ${lastTournamentCache && lastTournamentCache.state
-            ? `mit den echten Daten des <b>letzten abgeschlossenen Turniers (${lastTournamentCache.year})</b>: Namen, Teams, Ergebnisse und Spielverlauf kommen von dort.`
+          Zum Ausprobieren, egal wie weit das echte Turnier schon ist — ${src && src.state
+            ? `mit den echten Daten des Turniers <b>${src.year}</b>: Namen, Teams, Tabelle, Ergebnisse und Spielverlauf kommen von dort.`
             : `mit erfundenen Platzhalter-Namen/-Ergebnissen (kein abgeschlossenes Turnier gefunden${lastTournamentError ? ': ' + lastTournamentError : ''}).`}
           "Testweise senden" erzeugt einen echten Song zum Anhören (kostet Credits), speichert ihn aber
           NICHT als offiziellen Meilenstein-Song (kein Blog-Artikel, keine Ansage, taucht oben nicht auf).
         </div>
+        ${seasonSel}
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
           <select id="songTestMilestone" style="min-width:190px;" onchange="switchSongTestMilestone(this.value)">
             ${MB.Music.MILESTONE_ORDER.map(k => `<option value="${k}" ${k === key ? 'selected' : ''}>${MUSIC_MILESTONE_LABELS[k]}</option>`).join('')}
@@ -4291,7 +4318,7 @@ function renderRanking() {
           </label>
         </div>
         <textarea id="songTestFacts" rows="4" style="width:100%; font-size:0.82em; box-sizing:border-box;">${songTestFactsDraft[key]}</textarea>
-        <div class="hint" style="font-size:0.75em; opacity:0.65; margin:4px 0 8px;">${lastTournamentCache && lastTournamentCache.state ? 'Fakten aus dem letzten Turnier' : 'Platzhalter-Fakten'} — frei anpassbar, bevor der Prompt gebaut wird.</div>
+        <div class="hint" style="font-size:0.75em; opacity:0.65; margin:4px 0 8px;">${src && src.state ? `Fakten aus dem Turnier ${src.year}` : 'Platzhalter-Fakten'} — frei anpassbar, bevor der Prompt gebaut wird.</div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn-secondary" style="width:auto;" onclick="resetSongTestFacts()">🔁 Fakten zurücksetzen</button>
           <button class="btn-secondary" style="width:auto;" onclick="reloadLastTournamentForTests()">🔄 Letztes Turnier neu laden</button>
@@ -5644,7 +5671,8 @@ function renderRanking() {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     async function reloadLastTournamentForTests() {
-      lastTournamentCache = undefined;
+      lastTournamentCache = undefined; songTestSeasons = null;
+      if (songTestSeasonId) { try { songTestSeason = await MB.fetchCompletedTournament(songTestSeasonId); } catch (e) { songTestSeason = null; } }
       Object.keys(songTestFactsDraft).forEach(k => { songTestFactsDraft[k] = null; });
       renderSongTestPanel();
     }

@@ -478,11 +478,24 @@
   // Wird für die Test-Funktionen (Song-Fakten, Ansagen-/Blog-Testlauf) genutzt,
   // damit sie mit echten Daten statt mit Platzhaltern arbeiten.
   async function fetchLastCompletedTournament() {
+    return fetchCompletedTournament(null);
+  }
+  // Abgeschlossene Turniere zur Auswahl (z.B. Song-Test): [{ id, year }] – neueste zuerst
+  async function listCompletedTournaments() {
     const sb = getSupabaseClient();
     if (!sb) throw new Error("Supabase-Client nicht verfügbar");
-    const { data: tRows, error: tErr } = await sb
-      .from("tournaments").select("*").eq("status", "completed")
-      .order("year", { ascending: false }).order("created_at", { ascending: false }).limit(1);
+    const { data, error } = await sb.from("tournaments").select("id,year,created_at").eq("status", "completed")
+      .order("year", { ascending: false }).order("created_at", { ascending: false });
+    if (error) throw error;
+    return (data || []).map((t) => ({ id: t.id, year: t.year }));
+  }
+  // id = null -> das zuletzt abgeschlossene Turnier
+  async function fetchCompletedTournament(id) {
+    const sb = getSupabaseClient();
+    if (!sb) throw new Error("Supabase-Client nicht verfügbar");
+    let q = sb.from("tournaments").select("*");
+    q = id ? q.eq("id", id).limit(1) : q.eq("status", "completed").order("year", { ascending: false }).order("created_at", { ascending: false }).limit(1);
+    const { data: tRows, error: tErr } = await q;
     if (tErr) throw tErr;
     if (!tRows || !tRows.length) return null;
     const t = tRows[0];
@@ -515,6 +528,17 @@
       config: t.config || {}, players, matches, slots, playoffMatches,
       wettbuero: { accounts: {}, bets: [], settledRounds: [] }, currentView: "running", songs: t.songs || {},
     };
+    // Gespeicherte Spieler-Zeilen haben im Archiv oft keine Statistik (alles 0-0) -> aus den Gruppenspielen neu rechnen
+    try {
+      const byIdx = new Map(players.map((p) => [p.id, p]));
+      players.forEach((p) => { p.wins = 0; p.diff = 0; p.pointsFor = 0; p.played = 0; });
+      matches.forEach((m) => {
+        if (m.s1 == null || m.s2 == null) return;
+        const a = byIdx.get(m.p1), b = byIdx.get(m.p2); if (!a || !b) return;
+        a.played++; b.played++; a.pointsFor += m.s1; b.pointsFor += m.s2; a.diff += m.s1 - m.s2; b.diff += m.s2 - m.s1;
+        if (m.s1 > m.s2) a.wins++; else if (m.s2 > m.s1) b.wins++;
+      });
+    } catch (e) { /* dann eben die gespeicherten Werte */ }
     const allSeasons = await loadHistorySeasons();
     const priorSeasons = allSeasons.filter((s) => (s.season || 0) < (t.year || 0));
     return { state, history: buildHistoryIndex(priorSeasons), priorSeasons, year: t.year, tournamentId: t.id };
@@ -2126,7 +2150,7 @@
     loadTeamRatings, getTeamRatingsSync, saveTeamRatings, Rosters,
     getAppConfig, setAppConfig,
     computeRingIntroBadges, computeTeamTitleHistory,
-    loadHistorySeasons, loadAndBuildHistory, buildHistoryIndex, fetchLastCompletedTournament,
+    loadHistorySeasons, loadAndBuildHistory, buildHistoryIndex, fetchLastCompletedTournament, fetchCompletedTournament, listCompletedTournaments,
     normName, pairKey, computeDraftOrder, computeAllTimeRanking, addMinutes, isByeMatch, isFinished, isGroupPhaseComplete,
     getPlayoffMatch, winnerOf, loserOf, getLogoHtml,
     computePlayoffTimes, computePlayoffOffsets, syncPlayoffOffsets, getGroupMatchTime, getUpcomingMatches,
