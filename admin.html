@@ -302,13 +302,12 @@
               <select id="demoStyle" style="width:auto; display:inline-block;">
                 <option value="">Standard</option>
                 <option value="trap">Modern Trap</option><option value="drill">Drill</option><option value="boombap">Boom Bap</option><option value="conscious">Conscious</option>
-                <option value="cloud">Cloud Rap</option><option value="rage">Rage Rap</option><option value="dmv">DMV</option><option value="pluggnb">PluggnB</option>
+                <option value="cloud">Cloud Rap</option><option value="rage">Rage Rap</option><option value="flex">Flex / Victory</option><option value="dmv">DMV</option><option value="pluggnb">PluggnB</option>
               </select></label>
             <button class="btn-secondary" style="width:auto;" onclick="MB.SongStage.demo({kind:'solo', style: document.getElementById('demoStyle').value || undefined})">📺 Song-Bühne Demo (Solo, ohne Credits)</button>
             <button class="btn-secondary" style="width:auto;" onclick="MB.SongStage.demo({kind:'duel', style: document.getElementById('demoStyle').value || undefined})">📺 Demo (Duell)</button>
             <button class="btn-secondary" style="width:auto;" onclick="MB.SongStage.demo({kind:'recap', style: document.getElementById('demoStyle').value || undefined})">📺 Demo (Recap / Studio)</button>
             <button class="btn-secondary" style="width:auto;" onclick="MB.SongStage.demo({kind:'victor', style: document.getElementById('demoStyle').value || undefined})">📺 Demo (Erstes Ausscheiden)</button>
-            <button class="btn-secondary" style="width:auto;" onclick="MB.SongStage.demo({kind:'diss', style: document.getElementById('demoStyle').value || undefined})">📺 Demo (Toilet Bowl, selbstironisch)</button>
           </div>
           <div id="songMomentsPanel"></div>
           <div style="margin-top:14px; padding-top:12px; border-top:1px solid #22304366;">
@@ -316,7 +315,7 @@
             <div class="hint" style="font-size:.8em; opacity:.75; margin-bottom:6px;">Z. B. direkt auf elevenlabs.io erzeugt. Die App baut das Musikvideo selbst; der Songtext (optional) wird als Untertitel gleichmäßig über den Song verteilt. Der zuletzt hochgeladene Song je Anlass wird außerdem in den Blog-Testläufen (Nachspielen, KI-Vergleich) eingebaut.</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
               <select id="upSongMs" style="width:auto;">
-                <option value="regularSeason">Gruppenphase beendet</option><option value="firstElimination">Erstes Ausscheiden</option><option value="toiletBowl">Toilet Bowl</option>
+                <option value="regularSeason">Gruppenphase beendet</option><option value="firstElimination">Erstes Ausscheiden</option>
                 <option value="finals">Finale</option><option value="champion">Champion</option><option value="trailer">Trailer</option>
               </select>
               <input type="file" id="upSongFile" accept="audio/*" style="width:auto;">
@@ -3784,7 +3783,7 @@ function renderRanking() {
         const sb = MB.getSupabaseClient();
         const { data } = await sb.storage.from('mb-songs').list('eigene-songs', { limit: 200, sortBy: { column: 'name', order: 'desc' } });
         (data || []).forEach((f) => {
-          const m = String(f.name || '').match(/^(regularSeason|firstElimination|finals|champion|toiletBowl)-(\d+)\.mp3$/);
+          const m = String(f.name || '').match(/^(regularSeason|firstElimination|finals|champion)-(\d+)\.mp3$/);
           if (m && !out[m[1]]) out[m[1]] = sb.storage.from('mb-songs').getPublicUrl('eigene-songs/' + f.name).data.publicUrl;
         });
       } catch (e) { /* Ordner nicht lesbar – dann nur app_config */ }
@@ -3939,7 +3938,7 @@ function renderRanking() {
     // - sonst (erstes Ausscheiden) -> eigener Song-Beitrag
     // Ist der Zielbeitrag noch nicht da, nimmt ihn der Beitrag beim Bauen aus state.songs mit;
     // ist er schon veröffentlicht, wird der Song nachträglich eingebaut.
-    const SONG_TARGET_KIND = { finals: 'finals', champion: 'champion', toiletBowl: 'toiletbowl' };
+    const SONG_TARGET_KIND = { finals: 'finals', champion: 'champion' };
     async function publishSongForMilestone(tid, milestone, url) {
       if (!tid || !url) return null;
       if (milestone === 'regularSeason') {

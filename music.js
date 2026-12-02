@@ -39,6 +39,7 @@
     { id: "boombap", label: "Boom Bap / Old-School", tag: "classic boom bap hip-hop with dusty sampled drums and a soulful horn loop, golden-era lyrical flow" },
     { id: "conscious", label: "Conscious / Lyrical", tag: "lyrical conscious rap over a laid-back jazzy instrumental, storytelling flow" },
     { id: "cloud", label: "Cloud Rap / Melodic", tag: "melodic cloud rap with a dreamy autotuned hook and atmospheric synths" },
+    { id: "flex", label: "Flex / Victory Anthem", tag: "triumphant flex rap victory anthem with bold brass stabs, heavy 808s and a laid-back braggadocious flow" },
     { id: "rage", label: "Rage Rap", tag: "high-energy rage rap with distorted 808s and hyped shouted ad-libs" },
     { id: "dmv", label: "DMV-Style", tag: "DMV-style rap with a bouncy go-go-influenced rhythm and a catchy call-and-response hook" },
     { id: "pluggnb", label: "PluggnB", tag: "PluggnB style with airy plugg synths and R&B-tinged melodic rap vocals" },
@@ -60,10 +61,11 @@
     regularSeason: { label: "Regular Season beendet", mode: "recap", defaultStyleId: "conscious", defaultSeconds: 70 },
     firstElimination: { label: "Erstes Ausscheiden", mode: "victor", defaultStyleId: "drill", defaultSeconds: 60 },
     toiletBowl: { label: "Toilet Bowl entschieden", mode: "self", defaultStyleId: "drill", defaultSeconds: 60 },
-    finals: { label: "Finals stehen fest", mode: "hype", defaultStyleId: "trap", defaultSeconds: 60 },
-    champion: { label: "Turniersieger steht fest", mode: "brag", defaultStyleId: "rage", defaultSeconds: 60 },
+    finals: { label: "Finals stehen fest", mode: "battle", defaultStyleId: "trap", defaultSeconds: 75 },
+    champion: { label: "Turniersieger steht fest", mode: "brag", defaultStyleId: "flex", defaultSeconds: 60 },
   };
-  const MILESTONE_ORDER = ["regularSeason", "firstElimination", "toiletBowl", "finals", "champion"];
+  // Toilet Bowl bekommt bewusst keinen Song mehr (weder automatisch noch manuell)
+  const MILESTONE_ORDER = ["regularSeason", "firstElimination", "finals", "champion"];
 
   function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
@@ -183,15 +185,56 @@
     return t;
   }
   // Mehr Vorgeschichte für das Finale: Bilanz, Titel, direkte Duelle
+  // Hall of Fame (Ewige Tabelle) + direkter Vergleich aller Zeiten
+  function hallOfFame(history, name) {
+    try {
+      const { table, rank } = MB.computeAllTimeRanking(history);
+      const k = String(MB.normName(name)).toLowerCase(), e = table.find((x) => String(x.name).toLowerCase() === k);
+      if (!e || !e.seasons) return null;
+      return { rank: rank.get(k), titles: e.championships, seasons: e.seasons, wins: e.wins, games: e.games };
+    } catch (e) { return null; }
+  }
+  function headToHead(state, history, a, b) {
+    let wa = 0, wb = 0;
+    const A = String(a).toLowerCase(), B = String(b).toLowerCase();
+    ((history && history.matches) || []).forEach((m) => {
+      if (m.homeScore == null || m.awayScore == null) return;
+      const h = String(m.homePlayer).toLowerCase(), w = String(m.awayPlayer).toLowerCase();
+      if (!((h === A && w === B) || (h === B && w === A))) return;
+      const homeWon = m.homeScore > m.awayScore;
+      if ((homeWon && h === A) || (!homeWon && w === A)) wa++; else wb++;
+    });
+    try {
+      MB.getCurrentMatchesNormalized(state).forEach((m) => {
+        const h = String(m.homePlayer).toLowerCase(), w = String(m.awayPlayer).toLowerCase();
+        if (!((h === A && w === B) || (h === B && w === A))) return;
+        const homeWon = m.homeScore > m.awayScore;
+        if ((homeWon && h === A) || (!homeWon && w === A)) wa++; else wb++;
+      });
+    } catch (e) { /* nur Historie */ }
+    return { wa, wb };
+  }
   function finalsHistoryDE(state, history, a, b) {
     const out = [];
     [a, b].forEach((p) => { const t = describePlayerFactsDE(playerTournamentFacts(state, history, p)); if (t) out.push(t); });
+    [a, b].forEach((p) => {
+      const h = hallOfFame(history, p.name);
+      out.push(h ? `Hall of Fame ${p.name}: Platz ${h.rank} der Ewigen Tabelle, ${h.titles} Titel, ${h.seasons} Turniere, ${h.wins} Siege in ${h.games} Spielen.` : `Hall of Fame ${p.name}: noch kein Eintrag – erstes Turnier.`);
+    });
+    const hh = headToHead(state, history, a.name, b.name);
+    out.push(hh.wa + hh.wb ? `Direkter Vergleich aller Zeiten: ${a.name} ${hh.wa} ${hh.wa === 1 ? "Sieg" : "Siege"}, ${b.name} ${hh.wb} ${hh.wb === 1 ? "Sieg" : "Siege"}.` : `Die beiden sind noch nie direkt aufeinandergetroffen.`);
     try { (MB.pickFlavourFactsTyped ? MB.pickFlavourFactsTyped(history, state, a.name, b.name).slice(0, 4).map((x) => x.text) : MB.pickFlavourFacts(history, state, a.name, b.name)).forEach((x) => out.push(x)); } catch (e) { /* ohne */ }
     return out.join(" ");
   }
   function finalsHistoryEN(state, history, a, b) {
     const out = [];
     [a, b].forEach((p) => { const t = describePlayerFactsEN(playerTournamentFacts(state, history, p)); if (t) out.push(t); });
+    [a, b].forEach((p) => {
+      const h = hallOfFame(history, p.name);
+      out.push(h ? `Hall of Fame ${p.name}: rank ${h.rank} in the all-time table, ${h.titles} titles, ${h.seasons} tournaments, ${h.wins} wins in ${h.games} games.` : `Hall of Fame ${p.name}: no entry yet – first tournament.`);
+    });
+    const hh = headToHead(state, history, a.name, b.name);
+    out.push(hh.wa + hh.wb ? `All-time head-to-head: ${a.name} ${hh.wa} wins, ${b.name} ${hh.wb} wins.` : `They have never faced each other before.`);
     return out.join(" ");
   }
 
@@ -281,7 +324,7 @@
           if (hist) facts += `Die Vorgeschichte der beiden — ${hist} `;
         }
         if (tbLoserRankWinner) {
-          facts += `Nebenbei: Die "Toilet Bowl" ist bereits entschieden - ${tbLoserRankWinner.name} hat sie "gewonnen" und landet damit ganz unten in der Tabelle. Ein kleiner Seitenhieb im Song darf ruhig sein: nächstes Jahr wird's für ${tbLoserRankWinner.name} wahrscheinlich auch nicht besser.`;
+          facts += `Die "Toilet Bowl" ist bereits entschieden: ${tbLoserRankWinner.name} hat sie "gewonnen" und landet damit ganz unten in der Endtabelle – Ziel für den gemeinsamen Schluss-Part der beiden Finalisten.`;
         }
         return facts;
       }
@@ -296,7 +339,7 @@
         } catch (e) {}
       }
       if (tbLoserRankWinner) {
-        facts += `By the way: the "Toilet Bowl" has already been decided - ${tbLoserRankWinner.name} "won" it and ends up dead last in the standings. Feel free to take a little jab at that in the song: next year probably won't go much better for ${tbLoserRankWinner.name} either.`;
+        facts += `The "Toilet Bowl" has already been decided: ${tbLoserRankWinner.name} "won" it and ends up dead last in the final standings – the target for the finalists' joint closing part.`;
       }
       return facts;
     }
@@ -363,6 +406,13 @@
       `and holding the most embarrassing trophy of the tournament. But turn it around with swagger: by winning ` +
       `it, this player has locked up the FIRST PICK in next year's draft, vows to come back and attack big, ` +
       `and withdraws into training camp until then. You decide the exact structure, hook, and ad-libs.`,
+    battle: () =>
+      `This is a BATTLE RAP between the two finalists named in the facts, performed by two clearly different ` +
+      `rapper voices. Structure: PART 1 – finalist 1 raps in first person directly at finalist 2: how great they are, ` +
+      `what they did in this tournament, in the head-to-head and in the Hall of Fame, and that they will beat them in the final. ` +
+      `Then a short MINI-HOOK (2 lines). PART 2 – finalist 2 answers in first person the same way. ` +
+      `Finally a short JOINT PART of both together, aimed at whoever ended up dead last via the Toilet Bowl (if named in the facts; ` +
+      `otherwise at everybody already eliminated). Use the names, teams and numbers from the facts.`,
     recap: () =>
       `This is a RECAP track, not a hype anthem: rap through the story of the tournament so far ` +
       `like a hype-man sports commentator putting the whole season into rhyme. Focus on the top seeds, ` +
@@ -402,6 +452,13 @@
       `peinlichste Trophäe des Turniers. Dreh es aber mit Selbstbewusstsein um: Durch den Sieg hat er sich den ` +
       `ALLERERSTEN PICK im Draft des nächsten Jahres gesichert, kündigt an, groß anzugreifen, und zieht sich bis ` +
       `dahin ins Trainingslager zurück. Struktur, Hook und Ad-Libs darfst du frei gestalten.`,
+    battle: () =>
+      `Das hier ist ein BATTLE-RAP zwischen den beiden Finalisten aus den Fakten, gerappt von zwei deutlich ` +
+      `unterschiedlichen Rapper-Stimmen. Aufbau: PART 1 – Finalist 1 rappt in der Ich-Form direkt an Finalist 2 gerichtet: ` +
+      `wie stark er ist, was er in diesem Turnier, im direkten Vergleich und in der Hall of Fame gerissen hat, und dass er ihn ` +
+      `im Finale schlagen wird. Danach eine kurze MINI-HOOK (2 Zeilen). PART 2 – Finalist 2 kontert genauso in der Ich-Form. ` +
+      `Zum Schluss ein kurzer GEMEINSAMER PART der beiden gegen den Letzten aus der Toilet Bowl (falls in den Fakten genannt, ` +
+      `sonst gegen alle, die schon ausgeschieden sind). Verwende Namen, Teams und Zahlen aus den Fakten.`,
     recap: () =>
       `Das hier ist ein RECAP-Track, keine Hype-Hymne: rapp die bisherige Turniergeschichte wie ein ` +
       `Hype-Man-Sportkommentator, der die ganze Saison in Reime packt. Konzentrier dich auf die ` +
@@ -411,10 +468,16 @@
   };
 
   // Textmenge passend zur Songlänge: zu viel Text wird beim Singen sonst verschluckt
-  function lengthDirective(seconds, isGerman) {
+  function lengthDirective(seconds, isGerman, mode) {
     const sec = Math.max(20, Math.min(180, Number(seconds) || 60));
     const words = Math.round(sec * (isGerman ? 1.3 : 1.5));
     const verse = sec <= 45 ? 6 : sec <= 75 ? 8 : 12;
+    if (mode === "battle") {
+      const part = sec <= 60 ? 4 : 6;
+      return isGerman
+        ? `WICHTIG zur Länge: Der Song dauert nur ca. ${sec} Sekunden. Schreib wenig Text, damit alles vollständig und deutlich gesungen werden kann: insgesamt höchstens etwa ${words} Wörter – Part 1 und Part 2 je ${part} kurze Zeilen, Mini-Hook 2 Zeilen, gemeinsamer Part 4 Zeilen. Lieber weniger Text und klar verständlich als alles hineinpacken; nicht jeder Fakt muss vorkommen.`
+        : `IMPORTANT on length: the song is only about ${sec} seconds long. Keep the lyrics short so everything can be sung completely and clearly: at most about ${words} words in total – part 1 and part 2 with ${part} short lines each, a 2-line mini hook, a 4-line joint part. Less text sung clearly beats cramming everything in; not every fact has to appear.`;
+    }
     return isGerman
       ? `WICHTIG zur Länge: Der Song dauert nur ca. ${sec} Sekunden. Schreib wenig Text, damit alles vollständig und deutlich gesungen werden kann: insgesamt höchstens etwa ${words} Wörter – zum Beispiel eine Strophe mit ${verse} kurzen Zeilen und eine kurze Hook mit 4 Zeilen, die wiederholt werden darf. Lieber weniger Text und klar verständlich als alles hineinpacken; nicht jeder Fakt muss vorkommen.`
       : `IMPORTANT on length: the song is only about ${sec} seconds long. Keep the lyrics short so everything can be sung completely and clearly: at most about ${words} words in total – e.g. one verse of ${verse} short lines and a short 4-line hook that may repeat. Less text sung clearly beats cramming everything in; not every fact has to appear.`;
@@ -440,9 +503,9 @@
     const secs = seconds || (MILESTONE_META[milestone] && MILESTONE_META[milestone].defaultSeconds) || 60;
     const prompt = isGerman
       ? `${style.tag}. Schreibe und performe einen deutschsprachigen Hip-Hop-Track über diese ` +
-        `echte Geschichte aus einem Fantasy-Football-Turnier: ${facts} ${directive} ${lengthDirective(secs, true)}`
+        `echte Geschichte aus einem Fantasy-Football-Turnier: ${facts} ${directive} ${lengthDirective(secs, true, mode)}`
       : `${style.tag}. Write and perform a ${language.name}-language hip-hop track about this real ` +
-        `story from a fantasy football tournament: ${facts} ${directive} ${lengthDirective(secs, false)}`;
+        `story from a fantasy football tournament: ${facts} ${directive} ${lengthDirective(secs, false, mode)}`;
     return { prompt, styleLabel: style.label, languageLabel: language.label, facts, mode };
   }
 
@@ -647,7 +710,6 @@
     const lb1 = MB.getPlayoffMatch(state, "lb1"), lb2 = MB.getPlayoffMatch(state, "lb2");
     if (MB.loserOf(lb1) || MB.loserOf(lb2)) reached.push("firstElimination");
     const tb = MB.getPlayoffMatch(state, "tb");
-    if (tb && tb.s1 !== null && tb.s2 !== null) reached.push("toiletBowl");
     const gf = MB.getPlayoffMatch(state, "gf");
     if (gf && gf.p1 && gf.p2 && gf.p1.id !== -1 && gf.p2.id !== -1) reached.push("finals");
     if (gf && MB.winnerOf(gf)) reached.push("champion");

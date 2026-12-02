@@ -162,7 +162,7 @@
   const DEMO_PLAYERS = [{ name: "Alexander", team: "Chiefs", id: "KC", rec: "5-1", seed: 1 }, { name: "Tim", team: "Eagles", id: "PHI", rec: "4-2", seed: 2 }, { name: "Marcel", team: "Bills", id: "BUF", rec: "3-3", seed: 3 }, { name: "Jonas", team: "Packers", id: "GB", rec: "3-3", seed: 4 }, { name: "Chris", team: "49ers", id: "SF", rec: "2-4", seed: 5 }];
 
   // Look nach Musikstil: CSS-Klasse "look-<id>" am Video + Taktung der Schnitte (gap < 1 = schneller)
-  const LOOKS = { trap: { gap: 1 }, drill: { gap: 0.8 }, boombap: { gap: 1.05 }, conscious: { gap: 1.25 }, cloud: { gap: 1.3 }, rage: { gap: 0.75 }, dmv: { gap: 0.95 }, pluggnb: { gap: 1.2 } };
+  const LOOKS = { trap: { gap: 1 }, drill: { gap: 0.8 }, boombap: { gap: 1.05 }, conscious: { gap: 1.25 }, cloud: { gap: 1.3 }, rage: { gap: 0.75 }, flex: { gap: 1.05 }, dmv: { gap: 0.95 }, pluggnb: { gap: 1.2 } };
   const FINALS_OPEN_S = 7.4; // Länge von VS-Screen + Tunnel-Einlauf
 
   // ------------------------------------------------------------ Bühne
@@ -298,6 +298,25 @@
       const raps = $("#sgRaps"), lines = buildLines(timing && timing.words);
       raps.innerHTML = perfs.map((p, i) => `<div class="sg-rap ${duo ? (i ? "duo-b" : "duo-a") : "solo"} ${duo && i ? "idle" : ""}" data-i="${i}" data-m="0"><div class="bob"><div class="turn">${rapperSVG(p.v, p.c1, p.c2, p.name, p.number, "front", p.id, (p.team || p.name))}</div></div></div>`).join("");
       const rapEls = [...raps.querySelectorAll(".sg-rap")];
+      // Duell (Finale = Battle-Rap): wer rappt welche Zeile? Strophen (Pausen > 1,2 s) gehen
+      // abwechselnd an A und B, wiederholte Zeilen (Hook) und die letzte Strophe (gemeinsamer Part) an beide.
+      const lineOwner = (() => {
+        if (!duo || !lines.length) return [];
+        const key = (l) => l.words.map((w) => w.w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")).join(" ");
+        const cnt = new Map(); lines.forEach((l) => cnt.set(key(l), (cnt.get(key(l)) || 0) + 1));
+        const stanza = []; let st = 0;
+        lines.forEach((l, i) => { if (i && l.s - lines[i - 1].e > 1.2) st++; stanza.push(st); });
+        const nSt = st + 1;
+        if (nSt < 3) return lines.map((_, i) => i % 2); // keine erkennbaren Parts: zeilenweise wechseln
+        let who = -1, lastSt = -1;
+        return lines.map((l, i) => {
+          if (stanza[i] === nSt - 1) return 2;                    // gemeinsamer Schluss-Part
+          if (cnt.get(key(l)) >= 2 && l.words.length <= 8) return 2; // Hook
+          if (stanza[i] !== lastSt) { lastSt = stanza[i]; who = (who + 1) % 2; }
+          return who;
+        });
+      })();
+      const ownerAt = (idx) => (lineOwner.length && idx >= 0 ? lineOwner[idx] : (idx >= 0 ? idx % 2 : 0));
       let tiles = [];
       if (recap) { // Studio im RedZone-Stil: Monitorwand mit allen Spielern + Tabellen-Ticker
         mv.classList.add("recap");
@@ -434,12 +453,13 @@
               lyrEl.innerHTML = `<div class="cur">${lines[idx].words.map((w, k) => `<span class="w" data-k="${k}">${esc(w.w)}</span>`).join(" ")}</div><div class="nxt">${lines[idx + 1] ? esc(lines[idx + 1].words.map((w) => w.w).join(" ")) : ""}</div>`;
             } else lyrEl.innerHTML = `<div class="nolyr">♪<span class="sg-eq"><i></i><i></i><i></i><i></i></span></div>`;
             // Duell: Wechsel der aktiven Figur pro Zeile
-            if (duo && idx >= 0) rapEls.forEach((el, i) => el.classList.toggle("idle", i !== (idx % 2)));
+            if (duo && idx >= 0) { const o = ownerAt(idx); rapEls.forEach((el, i) => el.classList.toggle("idle", o !== 2 && i !== o)); }
           }
           if (li >= 0) lyrEl.querySelectorAll(".w").forEach((sp) => { const w = lines[li].words[+sp.dataset.k]; sp.classList.toggle("on", t >= w.s); });
         }
         // Lippen
-        const activeRap = duo ? rapEls[(li >= 0 ? li : 0) % 2] : rapEls[0];
+        const own = duo ? ownerAt(li) : 0;
+        const activeRap = duo ? rapEls[own === 2 ? 0 : own] : rapEls[0];
         let m = 0;
         if (inWord) {
           const prog = (t - inWord.s) / Math.max(0.08, inWord.e - inWord.s), syl = Math.max(1, Math.round(inWord.w.length / 3));
@@ -449,10 +469,10 @@
           const amp = analyser ? Math.min(1, level * 5) : (Math.abs(Math.sin(t * 9.5)) * 0.9);
           m = amp > 0.55 ? 2 : amp > 0.2 ? 1 : 0;
         }
-        rapEls.forEach((el) => { el.dataset.m = el === activeRap ? m : 0; });
+        rapEls.forEach((el) => { el.dataset.m = (el === activeRap || own === 2) ? m : 0; });
         // Rapper-Moves (Posen, Kamera, Spaziergang)
         while (mi < (script.moves || []).length && t >= script.moves[mi].t) { const mvv = script.moves[mi++]; if (t - mvv.t < 1.5) applyMove(mvv, activeRap); }
-        activeRap.classList.toggle("rapping", m > 0);
+        rapEls.forEach((el) => el.classList.toggle("rapping", m > 0 && (el === activeRap || own === 2)));
         // LED-Wand: gesungenes Wort groß einblenden (Lyric-Video-Gefühl), sonst Namen
         if (inWord && inWord !== lastLed) {
           const wd = inWord.w.replace(/[^\p{L}\p{N}'-]/gu, "").toUpperCase();
