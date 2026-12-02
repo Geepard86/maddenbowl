@@ -407,10 +407,10 @@
       `it, this player has locked up the FIRST PICK in next year's draft, vows to come back and attack big, ` +
       `and withdraws into training camp until then. You decide the exact structure, hook, and ad-libs.`,
     battle: () =>
-      `This is a BATTLE RAP between the two finalists named in the facts, performed by two clearly different ` +
-      `rapper voices. Structure: PART 1 – finalist 1 raps in first person directly at finalist 2: how great they are, ` +
+      `This is a BATTLE RAP between the two finalists named in the facts, performed by two audibly different ` +
+      `rappers (rapper A: deep, gravelly bass voice; rapper B: high, bright, energetic voice). Structure: PART 1 – finalist 1 (rapper A) raps in first person directly at finalist 2: how great they are, ` +
       `what they did in this tournament, in the head-to-head and in the Hall of Fame, and that they will beat them in the final. ` +
-      `Then a short MINI-HOOK (2 lines). PART 2 – finalist 2 answers in first person the same way. ` +
+      `Then a short MINI-HOOK (2 lines). PART 2 – finalist 2 (rapper B, clearly different voice) answers in first person the same way. ` +
       `Finally a short JOINT PART of both together, aimed at whoever ended up dead last via the Toilet Bowl (if named in the facts; ` +
       `otherwise at everybody already eliminated). Use the names, teams and numbers from the facts.`,
     recap: () =>
@@ -453,10 +453,10 @@
       `ALLERERSTEN PICK im Draft des nächsten Jahres gesichert, kündigt an, groß anzugreifen, und zieht sich bis ` +
       `dahin ins Trainingslager zurück. Struktur, Hook und Ad-Libs darfst du frei gestalten.`,
     battle: () =>
-      `Das hier ist ein BATTLE-RAP zwischen den beiden Finalisten aus den Fakten, gerappt von zwei deutlich ` +
-      `unterschiedlichen Rapper-Stimmen. Aufbau: PART 1 – Finalist 1 rappt in der Ich-Form direkt an Finalist 2 gerichtet: ` +
+      `Das hier ist ein BATTLE-RAP zwischen den beiden Finalisten aus den Fakten, gerappt von zwei hörbar ` +
+      `unterschiedlichen Rappern (Rapper A: tiefe, raue Bassstimme; Rapper B: hohe, helle, energische Stimme). Aufbau: PART 1 – Finalist 1 (Rapper A) rappt in der Ich-Form direkt an Finalist 2 gerichtet: ` +
       `wie stark er ist, was er in diesem Turnier, im direkten Vergleich und in der Hall of Fame gerissen hat, und dass er ihn ` +
-      `im Finale schlagen wird. Danach eine kurze MINI-HOOK (2 Zeilen). PART 2 – Finalist 2 kontert genauso in der Ich-Form. ` +
+      `im Finale schlagen wird. Danach eine kurze MINI-HOOK (2 Zeilen). PART 2 – Finalist 2 (Rapper B, klar andere Stimme) kontert genauso in der Ich-Form. ` +
       `Zum Schluss ein kurzer GEMEINSAMER PART der beiden gegen den Letzten aus der Toilet Bowl (falls in den Fakten genannt, ` +
       `sonst gegen alle, die schon ausgeschieden sind). Verwende Namen, Teams und Zahlen aus den Fakten.`,
     recap: () =>
@@ -501,11 +501,18 @@
     const directives = isGerman ? MODE_DIRECTIVES_DE : MODE_DIRECTIVES;
     const directive = (directives[mode] || directives.hype)();
     const secs = seconds || (MILESTONE_META[milestone] && MILESTONE_META[milestone].defaultSeconds) || 60;
+    // Klang-Vorgabe gleich am Anfang (wirkt am stärksten): gemäßigtes Tempo, deutliche Aussprache;
+    // beim Battle zwei hörbar verschiedene Stimmen
+    const sound = `${style.tag}, moderate tempo, relaxed and unhurried rap delivery with every word clearly enunciated` +
+      (mode === "battle" ? `, a duet of two clearly different male rappers: rapper A with a deep, dark, gravelly baritone voice, rapper B with a high-pitched, bright, nasal and energetic tenor voice` : "");
+    const delivery = isGerman
+      ? ` Bitte nicht zu schnell rappen: ruhiger, gut verständlicher Flow, lieber Luft zwischen den Zeilen. Fang nicht mit einer Selbstvorstellung an (kein „Ich bin X von den Y“) – steig direkt mit einer starken Punchline ein; Teams höchstens als Wortspiel oder Bild einbauen.`
+      : ` Please don't rap too fast: a calm, easy-to-follow flow with room between lines. Don't open with a self-introduction (no "I'm X from the Y") – start straight with a strong punchline; use team names only as wordplay or imagery.`;
     const prompt = isGerman
-      ? `${style.tag}. Schreibe und performe einen deutschsprachigen Hip-Hop-Track über diese ` +
-        `echte Geschichte aus einem Fantasy-Football-Turnier: ${facts} ${directive} ${lengthDirective(secs, true, mode)}`
-      : `${style.tag}. Write and perform a ${language.name}-language hip-hop track about this real ` +
-        `story from a fantasy football tournament: ${facts} ${directive} ${lengthDirective(secs, false, mode)}`;
+      ? `${sound}. Schreibe und performe einen deutschsprachigen Hip-Hop-Track über diese ` +
+        `echte Geschichte aus einem Fantasy-Football-Turnier: ${facts} ${directive}${delivery} ${lengthDirective(secs, true, mode)}`
+      : `${sound}. Write and perform a ${language.name}-language hip-hop track about this real ` +
+        `story from a fantasy football tournament: ${facts} ${directive}${delivery} ${lengthDirective(secs, false, mode)}`;
     return { prompt, styleLabel: style.label, languageLabel: language.label, facts, mode };
   }
 
